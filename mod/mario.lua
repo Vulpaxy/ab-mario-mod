@@ -52,7 +52,7 @@ local T = {
   airSpinLift = 1,     -- slight upward drift during the twirl stall
   twirlStall  = 0.4,   -- mid-air twirl: hold almost still this long (steer freely), then float
   twirlTurn   = 0.22,  -- seconds for the twirl's single turn (TWIRL frames)
-  twirlCooldown = 0.5, -- seconds between mid-air twirls (any number per jump)
+  twirlCooldown = 1.5, -- seconds between mid-air twirls (any number per jump)
   -- propeller suit (NSMBW): launch, slow drift, drill
   propRiseSpeed = 26,  -- upward speed while rising
   propRiseTime  = 0.45,-- seconds of rising (~6 tiles)
@@ -181,6 +181,7 @@ local P = {}
 local NP = 1                  -- number of players (from the launcher's config sheet)
 local CHARS = { "MARIO" }     -- character per player
 local lastLevel
+local gatherAll = false        -- set when player 1 falls off: everyone respawns at the slingshot
 
 local function newState(i)
   return {
@@ -381,7 +382,21 @@ local function takeCamera(o)
 end
 
 ---------------------------------------------------------------- spawning
+-- player 1's body while they're alive and in the level (nil otherwise)
+local function leaderBody(w)
+  local p1 = P[1]
+  local o = p1 and p1.key and w[p1.key]
+  if type(o) == "table" and num(o.y) <= T.killY then return o end
+end
+
 local function spawnPoint(w)
+  -- Players 2-4 come back where player 1 is (just above them, a little to the side).
+  local box = type(MARIO_BOX) == "table" and MARIO_BOX or { w = 2.1, h = 4.3 }
+  local lead = (S.idx or 1) > 1 and leaderBody(w)
+  if lead then
+    local side = ((S.idx or 1) % 2 == 0) and -1 or 1
+    return num(lead.x) + side * (box.w * 0.6), num(lead.y) - box.h - 0.5
+  end
   -- On top of the slingshot (physics units; the game puts birds at base.y - 2),
   -- so the player always starts somewhere sensible and can't be stuck off-level.
   local sb = slingShotBasePosition
@@ -828,6 +843,7 @@ local function step(dt)
   -- (re)spawn
   local o = S.key and w[S.key]
   if not o or num(o.y) > T.killY then
+    if S.idx == 1 and S.key then gatherAll = true end   -- player 1 fell: everyone restarts at the slingshot
     if o then pcall(removeObject, S.key) end
     S.key = nil
     S.spawnCooldown = S.spawnCooldown - dt
@@ -1121,6 +1137,29 @@ end
 
 -- Run every player's step with S/KEYS swapped in. A new level re-reads the
 -- launcher's setup and starts everyone fresh.
+-- Players 2-4 can't leave the screen sideways (up/down is fine): push them
+-- back inside the camera's view and stop sideways motion toward the edge.
+local function keepOnScreen(st)
+  local w = objects and objects.world
+  local o = st.key and w and w[st.key]
+  if type(o) ~= "table" or not screenToPhysicsTransform or type(screen) ~= "table" then return end
+  local sw = type(screenWidth) == "number" and screenWidth or 1024
+  local ok1, lx = pcall(screenToPhysicsTransform, 0, 0)
+  local ok2, rx = pcall(screenToPhysicsTransform, sw, 0)
+  if not (ok1 and ok2 and type(lx) == "number" and type(rx) == "number") or rx <= lx then return end
+  local box = type(MARIO_BOX) == "table" and MARIO_BOX or { w = 2.1, h = 4.3 }
+  local half = box.w / 2 + 0.2
+  local x, side = num(o.x), 0
+  if x < lx + half then side = -1 elseif x > rx - half then side = 1 end
+  if side == 0 then return end
+  local nx = side < 0 and lx + half or rx - half
+  pcall(setPosition, st.key, nx, num(o.y))
+  local vx, vy = getVelocity(st.key)
+  if type(vx) == "table" then vx, vy = vx.x, vx.y end
+  vx, vy = num(vx), num(vy)
+  if vx * side > 0 then pcall(setVelocity, st.key, 0, vy) end
+end
+
 local function stepAll(dt)
   if levelName ~= lastLevel then
     lastLevel = levelName
@@ -1133,6 +1172,19 @@ local function stepAll(dt)
     local ok, err = pcall(step, dt)
     if not ok then logOnce("err" .. tostring(err), "step error (P" .. i .. "): " .. tostring(err)) end
   end
+  if gatherAll then                     -- player 1 fell: send everyone else back too
+    gatherAll = false
+    for i = 2, #P do
+      local st = P[i]
+      if st.key then pcall(removeObject, st.key) end
+      if st.carry then                  -- drop whatever they were holding
+        if setObjectParameter then pcall(setObjectParameter, st.carry, 2, 1) end
+        st.carry = nil
+      end
+      st.key, st.spawnCooldown = nil, 1 + (i - 1) * 0.15   -- reappear with player 1
+    end
+  end
+  for i = 2, #P do pcall(keepOnScreen, P[i]) end
   S, KEYS = P[1], KEYSETS[1]
 end
 
