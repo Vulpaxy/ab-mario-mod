@@ -1,5 +1,6 @@
 -- Platformer Mario for Angry Birds levels.
--- Compiled after the original gamelogic.lua into one chunk (tools/build_mod.sh).
+-- Built into data/scripts_common/mario_mod.lua, which mod/loader.lua (compiled
+-- after the original gamelogic.lua) loads; see tools/build_mod.sh.
 --
 -- Actions: move, run (keep running at full speed to build up a sprint), jump
 --          (hold for higher), spin jump on the ground / twirl in mid-air

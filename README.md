@@ -30,7 +30,8 @@ sprites, animations, voices and sound effects) is generated on your machine from
   remaps anything; controllers also drive the menus (cursor + click). **Play
   online** starts Parsec (or opens its download page if it isn't installed).
   Themed Angry Birds x Mario look; shows the chosen characters (loaded from
-  the sprite sheets generated in your game folder).
+  the sprite sheets generated in your game folder). **Check for updates**
+  installs the latest release of the launcher and the mod (never the game).
 - **Controllers:** Xbox (XInput) and DirectInput pads (Switch Pro, DualShock,
   DualSense, generic USB) at the same time.
 
@@ -110,6 +111,17 @@ CXX="/path/to/llvm-mingw/bin/x86_64-w64-mingw32-clang++"
 
 7. Start **`AB Mario.exe`** in `$GAME`, choose players/characters/controls, press **Play**.
 
+## Updating
+
+Press **Check for updates** in the launcher. If a newer release exists, it
+downloads that release's launcher (`AB-Mario-Launcher.exe`) and mod
+(`mario_mod.lua`, only this project's code) into your game copy, shows what's
+new, and restarts. Restart the game afterwards if it was running.
+
+Installs from before v1.3.0 had the mod built into `gamelogic.lua`. Run step 6
+once with the current repo so the game loads the mod from `mario_mod.lua`. After
+that, updates work from the launcher.
+
 ## Playing online
 
 Online play requires **[Parsec](https://parsec.app)** (free). The mod has no
@@ -141,9 +153,12 @@ non-Steam game, then invite friends from the Steam overlay.
 
 - Angry Birds' data `.lua` files are AES-encrypted 7z/LZMA archives of Lua 5.1
   bytecode (32-bit, float numbers). `tools/decrypt_data.py` reads and writes them.
-- The game only accepts *stripped bytecode*, so `tools/build_mod.sh` compiles the
-  game's original `gamelogic` bytecode together with `mod/*.lua` in one chunk
-  with a matching `luac`. The mod hooks the physics step, collisions and camera.
+- The game only accepts *stripped bytecode*. `tools/build_mod.sh` compiles the
+  game's original `gamelogic` bytecode together with a tiny loader
+  (`mod/loader.lua`) using a matching `luac`. The mod itself is compiled
+  separately into `data/scripts_common/mario_mod.lua`, which the loader runs and
+  the launcher's updater can replace. The mod hooks the physics step, collisions
+  and camera.
 - Characters are rendered by a small software renderer for NSMBW's model formats
   (`tools/render`: BRRES, MDL0, TEX0, CHR0) into sprite sheets in the game's own
   format. Sounds come from NSMBW's BRSAR via a small sequence player (`tools/sound`).

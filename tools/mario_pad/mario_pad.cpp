@@ -24,6 +24,7 @@
 #include <shellapi.h>
 #include <objidl.h>
 #include <gdiplus.h>
+#include <winhttp.h>
 #include <mmsystem.h>
 #include <xinput.h>
 #include <atomic>
@@ -710,8 +711,223 @@ void PlayOnline(HWND h) {
                 L"AB Mario - Play online", MB_ICONINFORMATION);
 }
 
+// ---------------------------------------------------------------- updates
+// "Check for updates" asks GitHub for the latest release of this project. If its
+// version is newer than kVersion it downloads the release's files (only this
+// project's own files - nothing from either game):
+//   AB-Mario-Launcher.exe -> replaces this launcher (the running copy is renamed
+//                            to "AB Mario.old.exe" and deleted on the next start)
+//   mario_mod.lua         -> data\scripts_common\mario_mod.lua (the mod itself,
+//                            loaded by the game's patched gamelogic)
+// then shows the release notes and restarts the launcher.
+const wchar_t* kVersion = L"1.3.0";
+const wchar_t* kReleaseApi = L"https://api.github.com/repos/Vulpaxy/ab-mario-mod/releases/latest";
+
+bool HttpGet(const std::wstring& url, std::string& out, std::wstring& err) {
+    out.clear();
+    URL_COMPONENTS uc = { sizeof(uc) };
+    wchar_t host[256] = {}, path[2048] = {};
+    uc.lpszHostName = host; uc.dwHostNameLength = 256;
+    uc.lpszUrlPath = path; uc.dwUrlPathLength = 2048;
+    wchar_t extra[2048] = {};
+    uc.lpszExtraInfo = extra; uc.dwExtraInfoLength = 2048;
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc)) { err = L"bad URL"; return false; }
+    std::wstring object = std::wstring(path) + extra;
+    HINTERNET s = WinHttpOpen(L"AB-Mario-Launcher", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!s) s = WinHttpOpen(L"AB-Mario-Launcher", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!s) { err = L"could not start WinHTTP"; return false; }
+    WinHttpSetTimeouts(s, 10000, 10000, 15000, 30000);
+    bool ok = false;
+    HINTERNET c = WinHttpConnect(s, host, uc.nPort, 0);
+    HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", object.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                         uc.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0) : nullptr;
+    if (r && WinHttpSendRequest(r, L"Accept: application/vnd.github+json, application/octet-stream\r\n", (DWORD)-1, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)
+          && WinHttpReceiveResponse(r, nullptr)) {
+        DWORD status = 0, len = sizeof(status);
+        WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &len, WINHTTP_NO_HEADER_INDEX);
+        DWORD avail = 0;
+        while (WinHttpQueryDataAvailable(r, &avail) && avail) {
+            size_t at = out.size();
+            out.resize(at + avail);
+            DWORD got = 0;
+            if (!WinHttpReadData(r, &out[at], avail, &got)) break;
+            out.resize(at + got);
+        }
+        ok = status == 200;
+        if (!ok) err = L"server answered " + std::to_wstring(status);
+    } else {
+        err = L"no connection (error " + std::to_wstring(GetLastError()) + L")";
+    }
+    if (r) WinHttpCloseHandle(r);
+    if (c) WinHttpCloseHandle(c);
+    WinHttpCloseHandle(s);
+    return ok;
+}
+
+// the string value of "key" in a JSON text (first occurrence at or after 'from')
+std::string JsonString(const std::string& j, const std::string& key, size_t from = 0, size_t* end = nullptr) {
+    size_t k = j.find("\"" + key + "\"", from);
+    if (k == std::string::npos) return "";
+    size_t q = j.find('"', j.find(':', k + key.size() + 2));
+    if (q == std::string::npos) return "";
+    std::string v;
+    size_t i = q + 1;
+    for (; i < j.size() && j[i] != '"'; ++i) {
+        if (j[i] != '\\' || i + 1 >= j.size()) { v += j[i]; continue; }
+        char e = j[++i];
+        if (e == 'n') v += '\n';
+        else if (e == 'r') {}
+        else if (e == 't') v += ' ';
+        else if (e == 'u' && i + 4 < j.size()) {
+            unsigned cp = (unsigned)strtoul(j.substr(i + 1, 4).c_str(), nullptr, 16);
+            i += 4;
+            if (cp < 0x80) v += (char)cp;
+            else if (cp < 0x800) { v += (char)(0xC0 | (cp >> 6)); v += (char)(0x80 | (cp & 63)); }
+            else { v += (char)(0xE0 | (cp >> 12)); v += (char)(0x80 | ((cp >> 6) & 63)); v += (char)(0x80 | (cp & 63)); }
+        } else v += e;
+    }
+    if (end) *end = i;
+    return v;
+}
+
+std::wstring Widen(const std::string& s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    std::wstring w(n, 0);
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
+    return w;
+}
+
+// "v1.2.10" -> {1,2,10}
+std::vector<int> ParseVersion(const std::wstring& v) {
+    std::vector<int> out;
+    int cur = -1;
+    for (wchar_t ch : v) {
+        if (ch >= L'0' && ch <= L'9') cur = (cur < 0 ? 0 : cur * 10) + (ch - L'0');
+        else if (cur >= 0) { out.push_back(cur); cur = -1; }
+    }
+    if (cur >= 0) out.push_back(cur);
+    while (out.size() < 3) out.push_back(0);
+    return out;
+}
+
+bool WriteWholeFile(const std::wstring& path, const std::string& data) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    DWORD w = 0;
+    bool ok = WriteFile(f, data.data(), (DWORD)data.size(), &w, nullptr) && w == data.size();
+    CloseHandle(f);
+    return ok;
+}
+
+// markdown-ish release notes -> plain text for a message box
+std::wstring PlainNotes(std::wstring s) {
+    std::wstring out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == L'*' || s[i] == L'`') continue;
+        if (s[i] == L'[') {                                  // [text](url) -> text
+            size_t close = s.find(L"](", i);
+            size_t paren = close == std::wstring::npos ? close : s.find(L')', close);
+            if (paren != std::wstring::npos) { out += s.substr(i + 1, close - i - 1); i = paren; continue; }
+        }
+        if (s[i] == L'-' && (i == 0 || s[i - 1] == L'\n') && i + 1 < s.size() && s[i + 1] == L' ') { out += L"•"; continue; }
+        out += s[i];
+    }
+    return out;
+}
+
+std::wstring SelfPath() {
+    wchar_t p[MAX_PATH];
+    GetModuleFileNameW(nullptr, p, MAX_PATH);
+    return p;
+}
+
+void CleanupOldLauncher() {
+    std::wstring self = SelfPath();
+    std::wstring old = self.substr(0, self.find_last_of(L"\\/") + 1) + L"AB Mario.old.exe";
+    DeleteFileW(old.c_str());
+}
+
+void CheckForUpdates(HWND h) {
+    HCURSOR prevCur = SetCursor(LoadCursor(nullptr, IDC_WAIT));
+    std::string json;
+    std::wstring err;
+    if (!HttpGet(kReleaseApi, json, err)) {
+        SetCursor(prevCur);
+        MessageBoxW(h, (L"Couldn't check for updates: " + err + L".\n\nCheck your internet connection and try again.").c_str(),
+                    L"AB Mario - Updates", MB_ICONWARNING);
+        return;
+    }
+    std::wstring tag = Widen(JsonString(json, "tag_name"));
+    std::wstring notes = PlainNotes(Widen(JsonString(json, "body")));
+    if (tag.empty() || ParseVersion(tag) <= ParseVersion(kVersion)) {
+        SetCursor(prevCur);
+        MessageBoxW(h, (std::wstring(L"You're up to date (v") + kVersion + L").").c_str(), L"AB Mario - Updates", MB_ICONINFORMATION);
+        return;
+    }
+    // the release's download links
+    std::string exeUrl, modUrl;
+    for (size_t at = 0;;) {
+        size_t end = 0;
+        std::string u = JsonString(json, "browser_download_url", at, &end);
+        if (u.empty()) break;
+        at = end;
+        if (u.size() >= 22 && u.compare(u.size() - 22, 22, "/AB-Mario-Launcher.exe") == 0) exeUrl = u;
+        if (u.size() >= 14 && u.compare(u.size() - 14, 14, "/mario_mod.lua") == 0) modUrl = u;
+    }
+    if (exeUrl.empty() && modUrl.empty()) {
+        SetCursor(prevCur);
+        MessageBoxW(h, (L"Version " + tag + L" is out, but it has no files to install.").c_str(), L"AB Mario - Updates", MB_ICONWARNING);
+        return;
+    }
+    // download everything first, install only when both downloads worked
+    std::string exeData, modData;
+    if ((!exeUrl.empty() && !HttpGet(Widen(exeUrl), exeData, err)) || (!modUrl.empty() && !HttpGet(Widen(modUrl), modData, err))) {
+        SetCursor(prevCur);
+        MessageBoxW(h, (L"Downloading " + tag + L" failed: " + err + L".").c_str(), L"AB Mario - Updates", MB_ICONWARNING);
+        return;
+    }
+    if (!exeData.empty() && exeData.compare(0, 2, "MZ") != 0) exeData.clear();      // not a program: skip it
+    std::wstring dir = g_dir;
+    std::wstring problems;
+    if (!modData.empty()) {
+        std::wstring mod = dir + L"\\data\\scripts_common\\mario_mod.lua", tmp = mod + L".new";
+        if (!WriteWholeFile(tmp, modData) || !MoveFileExW(tmp.c_str(), mod.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            DeleteFileW(tmp.c_str());
+            problems += L"\n- couldn't write data\\scripts_common\\mario_mod.lua";
+        }
+    }
+    bool newLauncher = false;
+    std::wstring self = SelfPath();
+    if (!exeData.empty()) {
+        std::wstring tmp = dir + L"\\AB Mario.new.exe", old = dir + L"\\AB Mario.old.exe";
+        DeleteFileW(old.c_str());
+        if (WriteWholeFile(tmp, exeData) && MoveFileExW(self.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            if (MoveFileExW(tmp.c_str(), self.c_str(), MOVEFILE_REPLACE_EXISTING)) newLauncher = true;
+            else { MoveFileExW(old.c_str(), self.c_str(), MOVEFILE_REPLACE_EXISTING); problems += L"\n- couldn't replace the launcher"; }
+        } else {
+            DeleteFileW(tmp.c_str());
+            problems += L"\n- couldn't replace the launcher";
+        }
+    }
+    SetCursor(prevCur);
+    std::wstring msg = L"Updated to " + tag + L"!\n\nWhat's new:\n\n" + (notes.empty() ? L"(no notes)" : notes);
+    if (!problems.empty()) msg += L"\n\nSome files couldn't be updated:" + problems;
+    if (!modData.empty() && GameRunning()) msg += L"\n\nRestart the game to use the new mod.";
+    if (newLauncher) msg += L"\n\nThe launcher will now restart.";
+    MessageBoxW(h, msg.c_str(), L"AB Mario - Update installed", problems.empty() ? MB_ICONINFORMATION : MB_ICONWARNING);
+    if (newLauncher) {
+        std::wstring cmd = L"\"" + self + L"\"";
+        STARTUPINFOW si = { sizeof(si) };
+        PROCESS_INFORMATION pi = {};
+        if (CreateProcessW(self.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {
+            CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+            DestroyWindow(h);
+        }
+    }
+}
+
 // ---------------------------------------------------------------- UI
-enum { ID_PLAY = 900, ID_ONLINE = 904, ID_RESET = 901, ID_COUNT = 902, ID_EDIT = 903,
+enum { ID_PLAY = 900, ID_ONLINE = 904, ID_UPDATE = 905, ID_RESET = 901, ID_COUNT = 902, ID_EDIT = 903,
        ID_CHAR = 910, ID_DEV = 920, ID_ROW = 1000 };   // char/dev: +player; rows: ID_ROW + a*10 + {0,1,2}
 HWND g_kbText[ACTION_COUNT], g_padText[ACTION_COUNT], g_status;
 HWND g_countBox, g_editBox, g_charBox[MAXP], g_devBox[MAXP], g_pLabel[MAXP];
@@ -892,6 +1108,14 @@ void PaintBackground(Graphics& g, int W, int H) {
     g.DrawPath(&subEdge, &sub);
     SolidBrush yellow(Color(255, 255, 212, 40));
     g.FillPath(&yellow, &sub);
+    {
+        FontFamily ui(L"Segoe UI");
+        Font vf(&ui, 11, FontStyleBold, UnitPixel);
+        SolidBrush vs(Color(150, 0, 30, 60)), vb(Color(255, 255, 255, 255));
+        std::wstring v = std::wstring(L"v") + kVersion;
+        g.DrawString(v.c_str(), -1, &vf, PointF(23, 95), &vs);
+        g.DrawString(v.c_str(), -1, &vf, PointF(22, 94), &vb);
+    }
 
     // wooden panel
     REAL px = 8, py = (REAL)TOP, pw = (REAL)W - 16, ph = (REAL)H - TOP - 8;
@@ -950,6 +1174,7 @@ void DrawButton(const DRAWITEMSTRUCT* d) {
     Color top, bot, edge, text;
     bool darkText = false;
     if (id == ID_PLAY)        { top = Color(255, 110, 214, 80);  bot = Color(255, 40, 150, 40);  edge = Color(255, 20, 90, 20); }
+    else if (id == ID_UPDATE) { top = Color(255, 196, 132, 70);  bot = Color(255, 140, 86, 36);  edge = Color(255, 84, 46, 14); }
     else if (id == ID_ONLINE) { top = Color(255, 92, 170, 255);  bot = Color(255, 30, 100, 220); edge = Color(255, 16, 56, 140); }
     else if (id == ID_RESET)  { top = Color(255, 196, 132, 70);  bot = Color(255, 140, 86, 36);  edge = Color(255, 84, 46, 14); }
     else if (id >= ID_ROW && (id - ID_ROW) % 10 == 2)
@@ -983,7 +1208,7 @@ void DrawButton(const DRAWITEMSTRUCT* d) {
         }
         wchar_t label[64] = {};
         GetWindowTextW(d->hwndItem, label, 64);
-        bool big = id == ID_PLAY || id == ID_ONLINE || id == ID_RESET;
+        bool big = id == ID_PLAY || id == ID_ONLINE || id == ID_RESET || id == ID_UPDATE;
         FontFamily ff(big ? L"Arial Black" : L"Segoe UI");
         StringFormat sf; sf.SetAlignment(StringAlignmentCenter); sf.SetLineAlignment(StringAlignmentCenter);
         RectF tr(0, off - 1, w - 1, h - 4);
@@ -1160,6 +1385,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return MakeCtl(h, L"BUTTON", t, BS_OWNERDRAW | WS_TABSTOP, OX + x, OY + y, w, hgt, id);
         };
         heading(L"Players", 16, 18, 80);
+        btn(L"Check for updates", 586, 10, 180, 32, ID_UPDATE);
         g_countBox = MakeCombo(h, OX + 110, OY + 14, 120, ID_COUNT, counts, 4);
         SendMessageW(g_countBox, CB_SETCURSEL, g_numPlayers - 1, 0);
         heading(L"Character", 110, 46, 150);
@@ -1197,6 +1423,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COMMAND: {
         int id = LOWORD(wp), note = HIWORD(wp);
         if (id == ID_PLAY) { Play(); Refresh(); }
+        else if (id == ID_UPDATE) { CheckForUpdates(h); }
         else if (id == ID_ONLINE) { PlayOnline(h); Refresh(); }
         else if (id == ID_COUNT && note == CBN_SELCHANGE) {
             g_numPlayers = (int)SendMessageW(g_countBox, CB_GETCURSEL, 0, 0) + 1;
@@ -1303,6 +1530,7 @@ std::wstring ExeDir() {
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     InitializeCriticalSection(&g_lock);
     g_dir = ExeDir();
+    CleanupOldLauncher();
     g_ini = g_dir + L"\\mario_controls.ini";
     LoadXInput();
     LoadSettings();
