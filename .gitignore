@@ -1,0 +1,12 @@
+# Decrypted / extracted game data belongs to the user's own copy: never commit or ship it.
+extracted/
+source/
+dist/
+# Downloaded tools (Java runtime, unluac): fetched locally, not committed.
+thirdparty/
+__pycache__/
+build/
+# Compiled Lua (may contain the game's own bytecode) and local machine paths
+*.luac
+luac.out
+tools/local.env

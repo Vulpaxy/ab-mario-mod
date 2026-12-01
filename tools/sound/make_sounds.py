@@ -1,0 +1,99 @@
+"""Build the player characters' sound effects from the user's own NSMBW sound archive.
+
+Usage: python -I make_sounds.py <wii_mj2d_sound.brsar> <game data/audio/sfx> [IDS...]
+
+For each character writes <id>_*.wav (e.g. luigi_jump2.wav; 44.1 kHz mono 16-bit)
+into the game's data/audio/sfx, where mod/mario.lua registers them. Effects are
+shared; voice lines are each character's own.
+Most NSMBW effects are sequences, rendered by synth.py with the game's own
+instrument waves; voice lines are copied as recorded.
+Renders of the user's own disc: keep them local, never commit.
+"""
+import os
+import sys
+import wave
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from brsar import Brsar          # noqa: E402
+from synth import render_sound   # noqa: E402
+
+RATE = 44100
+
+# character id -> NSMBW voice code (SE_VOC_<code>_*). KO/KO2 = Yellow/Blue Toad.
+VOICES = {"MARIO": "MA", "LUIGI": "LU", "YTOAD": "KO", "BTOAD": "KO2"}
+
+# clip -> NSMBW sounds mixed together. "voice:" = recorded wave; {V} = voice code.
+CLIPS = {
+    "player_jump":       ["SE_PLY_JUMP"],
+    "player_jump2":      ["SE_PLY_2NDJUMP", "voice:SE_VOC_{V}_JUMP_2ND"],
+    "player_jump3":      ["SE_PLY_3RDJUMP", "voice:SE_VOC_{V}_JUMP_3RD"],
+    "player_spinjump":   ["SE_PLY_SPIN_ATTACK"],
+    "player_twirl":      ["SE_PLY_SPIN_ONCE"],
+    "player_pound":      ["voice:SE_PLY_HIP_ATTACK"],
+    "player_walljump":   ["voice:SE_PLY_KABE_KICK", "voice:SE_VOC_{V}_WALL_KICK"],
+    "player_skid":       ["voice:SE_PLY_BRAKE"],
+    "player_land":       ["voice:SE_PLY_LAND_DIRT"],
+    # NSMBW shell kick ("kame keru") + throw voice; SE_PLY_KICK is an empty sequence
+    "player_throw":      ["SE_EMY_KAME_KERU", "voice:SE_VOC_{V}_NAGERU"],
+    # propeller suit: launch (+ each character's own propeller voice), spin while
+    # drifting, drill, drill landing
+    "player_prop":       ["SE_PLY_PRPL_JUMP", "voice:SE_VOC_{V}_PRPL_JUMP"],
+    "player_propspin":   ["SE_PLY_PRPL_LETDOWN_SPIN"],
+    "player_drill":      ["SE_PLY_PRPL_LETDOWN_FAST"],
+    "player_drilland":   ["SE_PLY_PRPL_LETDOWN_FAST_LAND"],
+}
+CLIPS.update({f"player_stomp{i}": [f"SE_EMY_FUMU_{i}"] for i in range(1, 8)})
+
+
+def to_rate(x, rate):
+    if rate == RATE:
+        return x.astype(np.float32)
+    n = int(len(x) * RATE / rate)
+    return np.interp(np.arange(n) * rate / RATE, np.arange(len(x)), x.astype(np.float32))
+
+
+def part(bs, spec, cache):
+    if spec in cache:
+        return cache[spec]
+    if spec.startswith("voice:"):                       # first note's wave, as recorded
+        rate, chans = bs.extract(spec[6:])
+        x = to_rate(np.mean([c.astype(np.float32) for c in chans], axis=0), rate)
+    else:                                               # full sequence render
+        x = render_sound(bs, spec)
+    x = x / (np.abs(x).max() or 1)
+    cache[spec] = x
+    return x
+
+
+def save(path, x):
+    peak = np.abs(x).max() or 1
+    x = np.clip(x / peak * 0.8 * 32767, -32768, 32767).astype("<i2")
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(x.tobytes())
+
+
+def main():
+    bs = Brsar(sys.argv[1])
+    root = sys.argv[2]
+    ids = sys.argv[3:] or list(VOICES)
+    cache = {}
+    for cid in ids:
+        out = root
+        os.makedirs(out, exist_ok=True)
+        for clip, specs in CLIPS.items():
+            parts = [part(bs, s.replace("{V}", VOICES[cid]), cache) for s in specs]
+            mix = np.zeros(max(len(p) for p in parts), np.float32)
+            for p in parts:
+                mix[:len(p)] += p
+            name = clip.replace("player_", cid.lower() + "_")      # e.g. luigi_jump2
+            save(os.path.join(out, name + ".wav"), mix[: int(RATE * 2.5)])
+        print(f"{cid:6s} {len(CLIPS)} clips -> {out}")
+
+
+if __name__ == "__main__":
+    main()
