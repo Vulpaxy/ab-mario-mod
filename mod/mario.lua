@@ -103,7 +103,7 @@ local function keyset(l, r, run, jump, spin, pound, prop)
 end
 local KEYSETS = {
   keyset("LEFT", "RIGHT", "SHIFT", "SPACE", "E", "DOWN", "V"),
-  keyset("J", "L", "U", "I", "O", "K", "P"),
+  keyset("J", "L", "U", "I", "O", "K", "M"),
   keyset("F", "H", "R", "T", "Y", "G", "N"),
   keyset("1", "3", "4", "5", "6", "2", "7"),
 }

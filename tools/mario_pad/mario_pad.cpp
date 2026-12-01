@@ -40,7 +40,7 @@ const wchar_t* kIniKey[ACTION_COUNT] = { L"left", L"right", L"down", L"jump", L"
 // internal game keys per player (Escape/pause is shared)
 const WORD kGameVk[MAXP][ACTION_COUNT] = {
     { VK_LEFT, VK_RIGHT, VK_DOWN, VK_SPACE, 'E', VK_SHIFT, 'V', VK_ESCAPE },
-    { 'J', 'L', 'K', 'I', 'O', 'U', 'P', VK_ESCAPE },
+    { 'J', 'L', 'K', 'I', 'O', 'U', 'M', VK_ESCAPE },
     { 'F', 'H', 'G', 'T', 'Y', 'R', 'N', VK_ESCAPE },
     { '1', '3', '2', '5', '6', '4', '7', VK_ESCAPE },
 };
