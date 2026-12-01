@@ -691,10 +691,11 @@ end
 -- A thrown bird works like a launched one: it keeps its own damage against
 -- each material (its definition's damageFactors) and uses its ability the way a
 -- tap would (the game's triggerSpecialty): right away for most birds, when it
--- hits something for Bomb (BOMB), and after a second for Matilda (GRENADE).
+-- hits something for Bomb (BOMB) and Bubbles (PUFFER), and after a second for
+-- Matilda (GRENADE).
 local abilityQueue = {}
 local ABILITY_WAIT = { GRENADE = 1.0 }        -- seconds; default: next step
-local ABILITY_ON_HIT = { BOMB = true }
+local ABILITY_ON_HIT = { BOMB = true, PUFFER = true }   -- Bomb, Bubbles: on impact
 -- the Mighty Eagle (and the sardine that summons it) aren't throwable birds
 local NO_ABILITY = { MIGHTY_EAGLE = true, SUMMON_MIGHTY_EAGLE = true }
 
