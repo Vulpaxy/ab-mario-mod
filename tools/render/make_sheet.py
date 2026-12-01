@@ -141,7 +141,7 @@ def build(ch, char_id, ppu, A, r, out_dir, states=STATES, sheet_name=None):
     os.makedirs(d, exist_ok=True)
     sheet.save(os.path.join(d, f"{sheet_name}.png"))
     write_dat(os.path.join(d, f"{sheet_name}.dat"), f"{sheet_name}.png", entries)
-    print(f"{char_id:6s} {len(frames)} sprites -> {d}\{sheet_name}")
+    print(f"{char_id:6s} {len(frames)} sprites -> {os.path.join(d, sheet_name)}")
     return counts
 
 

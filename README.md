@@ -29,8 +29,10 @@ sprites, animations, voices and sound effects) is generated on your machine from
 - **Launcher (`AB Mario.exe`):** players, characters, devices and controls;
   remaps anything; controllers also drive the menus (cursor + click). **Play
   online** starts Parsec (or opens its download page if it isn't installed).
-  Themed Angry Birds x Mario look; shows the chosen characters (loaded from
-  the sprite sheets generated in your game folder). **Check for updates**
+  Themed Angry Birds x Mario look: title from the Angry Birds and NSMBW logos,
+  the game's red bird, the chosen characters, and its own icon (all made from
+  your games by the tools, never shipped). For the desktop, point a shortcut's
+  icon at `data/images/base/LAUNCHER_ICON.ico`. **Check for updates**
   installs the latest release of the launcher and the mod (never the game).
 - **Controllers:** Xbox (XInput) and DirectInput pads (Switch Pro, DualShock,
   DualSense, generic USB) at the same time.
@@ -101,6 +103,9 @@ CXX="/path/to/llvm-mingw/bin/x86_64-w64-mingw32-clang++"
    python -I tools/render/make_sheet.py nsmbw nsmbw/P_rcha/g3d/model.brres "$GAME/data/images/base" mod/mario_frames.lua
    python -I tools/sound/make_sounds.py nsmbw_disc/DATA/files/Sound/wii_mj2d_sound.brsar "$GAME/data/audio/sfx"
    python -I tools/write_config.py "$GAME/data/images/base"
+   # launcher title art (logo letters) and icon, from both games
+   python -I tools/render/make_logo.py nsmbw_disc/DATA/files/US/Layout/openingTitle/openingTitle.arc "$GAME/data"
+   python -I tools/render/make_icon.py nsmbw nsmbw/P_rcha/g3d/model.brres "$GAME/data"
    ```
 
 6. **Build and install the mod and the launcher:**

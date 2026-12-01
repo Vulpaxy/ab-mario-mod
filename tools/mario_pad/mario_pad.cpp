@@ -720,7 +720,7 @@ void PlayOnline(HWND h) {
 //   mario_mod.lua         -> data\scripts_common\mario_mod.lua (the mod itself,
 //                            loaded by the game's patched gamelogic)
 // then shows the release notes and restarts the launcher.
-const wchar_t* kVersion = L"1.3.0";
+const wchar_t* kVersion = L"1.4.0";
 const wchar_t* kReleaseApi = L"https://api.github.com/repos/Vulpaxy/ab-mario-mod/releases/latest";
 
 bool HttpGet(const std::wstring& url, std::string& out, std::wstring& err) {
@@ -944,7 +944,7 @@ enum { ID_PLAY = 900, ID_ONLINE = 904, ID_UPDATE = 905, ID_RESET = 901, ID_COUNT
 HWND g_kbText[ACTION_COUNT], g_padText[ACTION_COUNT], g_status;
 HWND g_countBox, g_editBox, g_charBox[MAXP], g_devBox[MAXP], g_pLabel[MAXP];
 HFONT g_font, g_boldFont;
-const int TOP = 116;                       // header (title + characters) above the panel
+const int TOP = 150;                       // header (title + characters) above the panel
 const int OX = 14, OY = TOP + 10;       // controls sit inside the panel's card
 const int TABLE_Y = 236 + OY;
 const int WIN_W = 782 + 2 * OX;
@@ -960,6 +960,81 @@ const COLORREF kHeading = RGB(122, 64, 20);
 HBRUSH g_panelBrush;
 std::vector<HWND> g_headings;
 Bitmap* g_charImg[CHAR_COUNT] = {};
+Bitmap* g_birdImg = nullptr;
+Bitmap *g_titleA, *g_titleB, *g_titleMario, *g_logoAB, *g_logoNSMBW;   // from tools/render/make_logo.py
+HICON g_iconBig, g_iconSmall;                                          // from tools/render/make_icon.py
+
+Bitmap* LoadPng(const wchar_t* name) {
+    std::wstring path = g_dir + L"\\data\\images\\base\\" + name;
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return nullptr;
+    Bitmap* b = new Bitmap(path.c_str());
+    if (b->GetLastStatus() != Ok) { delete b; return nullptr; }
+    return b;
+}
+
+std::string ReadWholeFile(const std::wstring& path) {
+    std::string d;
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return d;
+    d.resize(GetFileSize(f, nullptr));
+    DWORD got = 0;
+    if (!d.empty()) ReadFile(f, &d[0], (DWORD)d.size(), &got, nullptr);
+    d.resize(got);
+    CloseHandle(f);
+    return d;
+}
+
+// a sprite's rectangle in one of the game's sprite sheet files (.dat, KA3D/SPRT:
+// big-endian u16 fields, names without terminators)
+bool FindSpriteRect(const std::wstring& datPath, const std::string& want, int& rx, int& ry, int& rw, int& rh) {
+    std::string d = ReadWholeFile(datPath);
+    auto u16 = [&](size_t at) { return at + 1 < d.size() ? ((unsigned char)d[at] << 8) | (unsigned char)d[at + 1] : 0; };
+    if (d.size() <= 20 || d.compare(0, 4, "KA3D") != 0 || d.compare(8, 4, "SPRT") != 0) return false;
+    size_t p = 16;
+    int tex = u16(p); p += 2;
+    for (int t = 0; t < tex; ++t) p += 2 + u16(p);
+    int n = u16(p); p += 2;
+    for (int i = 0; i < n && p < d.size(); ++i) {
+        int len = u16(p);
+        std::string nm = d.substr(p + 2, len);
+        p += 2 + len;
+        if (nm == want) { rx = u16(p); ry = u16(p + 2); rw = u16(p + 4); rh = u16(p + 6); return true; }
+        p += 12;
+    }
+    return false;
+}
+
+// One sprite from a game texture in PVR v3 format (uncompressed RGBA4444 or
+// RGBA8888, as the PC version's sheets are), e.g. the red bird.
+Bitmap* LoadPvrSprite(const std::wstring& sheet, const std::string& name) {
+    int rx, ry, rw, rh;
+    if (!FindSpriteRect(sheet + L".dat", name, rx, ry, rw, rh) || rw <= 0 || rh <= 0) return nullptr;
+    std::string d = ReadWholeFile(sheet + L".pvr");
+    if (d.size() < 52 || d.compare(0, 4, "PVR\x03") != 0) return nullptr;
+    auto u32 = [&](size_t at) { UINT32 v; memcpy(&v, &d[at], 4); return v; };
+    bool b4444 = d.compare(8, 8, std::string("rgba\x04\x04\x04\x04", 8)) == 0;
+    bool b8888 = d.compare(8, 8, std::string("rgba\x08\x08\x08\x08", 8)) == 0;
+    if (!b4444 && !b8888) return nullptr;
+    int h = (int)u32(24), w = (int)u32(28), bpp = b4444 ? 2 : 4;
+    size_t data = 52 + u32(48);
+    if (rx + rw > w || ry + rh > h || d.size() < data + (size_t)w * h * bpp) return nullptr;
+    Bitmap* out = new Bitmap(rw, rh, PixelFormat32bppARGB);
+    Rect orc(0, 0, rw, rh);
+    BitmapData od;
+    if (out->LockBits(&orc, ImageLockModeWrite, PixelFormat32bppARGB, &od) != Ok) { delete out; return nullptr; }
+    for (int y = 0; y < rh; ++y) {
+        UINT32* row = (UINT32*)((BYTE*)od.Scan0 + y * od.Stride);
+        for (int x = 0; x < rw; ++x) {
+            const unsigned char* s = (const unsigned char*)&d[data + ((size_t)(ry + y) * w + rx + x) * bpp];
+            UINT32 r, g, b, a;
+            if (b4444) { unsigned v = s[0] | (s[1] << 8); r = ((v >> 12) & 15) * 17; g = ((v >> 8) & 15) * 17; b = ((v >> 4) & 15) * 17; a = (v & 15) * 17; }
+            else { r = s[0]; g = s[1]; b = s[2]; a = s[3]; }
+            row[x] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+    }
+    out->UnlockBits(&od);
+    return out;
+}
 
 // <ID>_IDLE_R_0 from data/images/base/<ID>_SHEET_1.{dat,png}, cropped to its
 // visible pixels. The sheet PNGs hold premultiplied alpha, so the pixels are
@@ -968,30 +1043,9 @@ Bitmap* LoadIdleFrame(int c) {
     std::wstring id = kCharIds[c];
     std::wstring base = g_dir + L"\\data\\images\\base\\" + id + L"_SHEET_1";
     int rx = 0, ry = 0, rw = 144, rh = 192;
-    HANDLE f = CreateFileW((base + L".dat").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (f != INVALID_HANDLE_VALUE) {
-        std::string d(GetFileSize(f, nullptr), '\0');
-        DWORD got = 0;
-        ReadFile(f, &d[0], (DWORD)d.size(), &got, nullptr);
-        CloseHandle(f);
-        std::string want;
-        for (wchar_t ch : id) want += (char)ch;
-        want += "_IDLE_R_0";
-        size_t p = 16;
-        auto u16 = [&](size_t at) { return at + 1 < d.size() ? ((unsigned char)d[at] << 8) | (unsigned char)d[at + 1] : 0; };
-        if (d.size() > 20 && d.compare(0, 4, "KA3D") == 0 && d.compare(8, 4, "SPRT") == 0) {
-            int tex = u16(p); p += 2;
-            for (int t = 0; t < tex; ++t) p += 2 + u16(p);
-            int n = u16(p); p += 2;
-            for (int i = 0; i < n && p < d.size(); ++i) {
-                int len = u16(p);
-                std::string nm = d.substr(p + 2, len);
-                p += 2 + len;
-                if (nm == want) { rx = u16(p); ry = u16(p + 2); rw = u16(p + 4); rh = u16(p + 6); break; }
-                p += 12;
-            }
-        }
-    }
+    std::string want;
+    for (wchar_t ch : id) want += (char)ch;
+    FindSpriteRect(base + L".dat", want + "_IDLE_R_0", rx, ry, rw, rh);
     Bitmap src((base + L".png").c_str());
     if (src.GetLastStatus() != Ok || rx + rw > (int)src.GetWidth() || ry + rh > (int)src.GetHeight()) return nullptr;
     Rect r(rx, ry, rw, rh);
@@ -1104,29 +1158,63 @@ void PaintBackground(Graphics& g, int W, int H) {
     g.FillEllipse(&hill1, 360.0f, TOP - 34.0f, 160.0f, 120.0f); g.DrawEllipse(&hillEdge, 360.0f, TOP - 34.0f, 160.0f, 120.0f);
     g.FillEllipse(&hill2, -40.0f, TOP - 30.0f, 180.0f, 110.0f); g.DrawEllipse(&hillEdge, -40.0f, TOP - 30.0f, 180.0f, 110.0f);
 
-    // title
+    // title: the A and B of the Angry Birds logo + MARIO from the NSMBW logo, and
+    // both whole logos under it (made from the user's games by
+    // tools/render/make_logo.py); drawn lettering if those files aren't there
     FontFamily black(L"Arial Black");
-    GraphicsPath title;
-    title.AddString(L"AB MARIO", -1, &black, FontStyleRegular, 50, PointF(14, 4), nullptr);
-    Pen outer(Color(255, 40, 16, 8), 11), inner(Color(255, 255, 255, 255), 6);
-    outer.SetLineJoin(LineJoinRound); inner.SetLineJoin(LineJoinRound);
-    g.DrawPath(&outer, &title);
-    g.DrawPath(&inner, &title);
-    LinearGradientBrush red(PointF(0, 14), PointF(0, 66), Color(255, 255, 70, 56), Color(255, 196, 16, 20));
-    g.FillPath(&red, &title);
-    GraphicsPath sub;
-    sub.AddString(L"ANGRY BIRDS  ×  SUPER MARIO", -1, &black, FontStyleRegular, 15, PointF(20, 72), nullptr);
-    Pen subEdge(Color(255, 40, 16, 8), 4); subEdge.SetLineJoin(LineJoinRound);
-    g.DrawPath(&subEdge, &sub);
-    SolidBrush yellow(Color(255, 255, 212, 40));
-    g.FillPath(&yellow, &sub);
+    REAL logoRight = 20;
+    if (g_titleA && g_titleB && g_titleMario) {
+        const REAL th = 82, k = th / g_titleA->GetHeight();
+        REAL x = 14, base = 6 + th;
+        auto put = [&](Bitmap* b, REAL gap) {
+            REAL w = b->GetWidth() * k, h = b->GetHeight() * k;
+            g.DrawImage(b, RectF(x, base - h, w, h));
+            x += w + gap;
+        };
+        put(g_titleA, -2);
+        put(g_titleB, 10);
+        REAL mk = th * 0.92f / g_titleMario->GetHeight();
+        REAL mw = g_titleMario->GetWidth() * mk, mh = g_titleMario->GetHeight() * mk;
+        g.DrawImage(g_titleMario, RectF(x, base - mh + 2, mw, mh));
+    } else {
+        GraphicsPath title;
+        title.AddString(L"AB MARIO", -1, &black, FontStyleRegular, 50, PointF(14, 4), nullptr);
+        Pen outer(Color(255, 40, 16, 8), 11), inner(Color(255, 255, 255, 255), 6);
+        outer.SetLineJoin(LineJoinRound); inner.SetLineJoin(LineJoinRound);
+        g.DrawPath(&outer, &title);
+        g.DrawPath(&inner, &title);
+        LinearGradientBrush red(PointF(0, 14), PointF(0, 66), Color(255, 255, 70, 56), Color(255, 196, 16, 20));
+        g.FillPath(&red, &title);
+    }
+    if (g_logoAB && g_logoNSMBW) {
+        REAL y = 96;
+        REAL abH = 34, abW = g_logoAB->GetWidth() * abH / g_logoAB->GetHeight();
+        g.DrawImage(g_logoAB, RectF(18, y + 6, abW, abH));
+        GraphicsPath times;
+        times.AddString(L"×", -1, &black, FontStyleRegular, 22, PointF(18 + abW + 6, y + 6), nullptr);
+        Pen te(Color(255, 40, 16, 8), 4); te.SetLineJoin(LineJoinRound);
+        g.DrawPath(&te, &times);
+        SolidBrush tw(Color(255, 255, 255, 255));
+        g.FillPath(&tw, &times);
+        REAL nH = 48, nW = g_logoNSMBW->GetWidth() * nH / g_logoNSMBW->GetHeight();
+        g.DrawImage(g_logoNSMBW, RectF(18 + abW + 34, y - 1, nW, nH));
+        logoRight = 18 + abW + 34 + nW;
+    } else {
+        GraphicsPath sub;
+        sub.AddString(L"ANGRY BIRDS  ×  SUPER MARIO", -1, &black, FontStyleRegular, 15, PointF(20, 104), nullptr);
+        Pen subEdge(Color(255, 40, 16, 8), 4); subEdge.SetLineJoin(LineJoinRound);
+        g.DrawPath(&subEdge, &sub);
+        SolidBrush yellow(Color(255, 255, 212, 40));
+        g.FillPath(&yellow, &sub);
+        logoRight = 300;
+    }
     {
         FontFamily ui(L"Segoe UI");
         Font vf(&ui, 11, FontStyleBold, UnitPixel);
         SolidBrush vs(Color(150, 0, 30, 60)), vb(Color(255, 255, 255, 255));
         std::wstring v = std::wstring(L"v") + kVersion;
-        g.DrawString(v.c_str(), -1, &vf, PointF(23, 95), &vs);
-        g.DrawString(v.c_str(), -1, &vf, PointF(22, 94), &vb);
+        g.DrawString(v.c_str(), -1, &vf, PointF(logoRight + 9, TOP - 23), &vs);
+        g.DrawString(v.c_str(), -1, &vf, PointF(logoRight + 8, TOP - 24), &vb);
     }
 
     // wooden panel
@@ -1152,7 +1240,12 @@ void PaintBackground(Graphics& g, int W, int H) {
 
     // the line-up: a "?" block, a red bird and each player's character on the plank
     DrawQBlock(g, 452, 14, 36);
-    DrawRedBird(g, 482, py - 17, 17);
+    if (g_birdImg) {                     // the game's own red bird, if it could be read
+        REAL bw = 44, bh = bw * g_birdImg->GetHeight() / g_birdImg->GetWidth();
+        g.DrawImage(g_birdImg, RectF(482 - bw / 2, py + 3 - bh, bw, bh));
+    } else {
+        DrawRedBird(g, 482, py - 17, 17);
+    }
     int n = g_numPlayers;
     REAL x = (REAL)W - 26;
     const REAL scale = 0.82f;
@@ -1559,10 +1652,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     ULONG_PTR gdiplusToken = 0;
     GdiplusStartup(&gdiplusToken, &gsi, nullptr);
     for (int c = 0; c < CHAR_COUNT; ++c) g_charImg[c] = LoadIdleFrame(c);
+    g_birdImg = LoadPvrSprite(g_dir + L"\\data\\images\\base\\INGAME_BIRDS_1", "BIRD_RED");
+    g_titleA = LoadPng(L"LAUNCHER_AB_A.png");
+    g_titleB = LoadPng(L"LAUNCHER_AB_B.png");
+    g_titleMario = LoadPng(L"LAUNCHER_MARIO.png");
+    g_logoAB = LoadPng(L"LAUNCHER_AB_LOGO.png");
+    g_logoNSMBW = LoadPng(L"LAUNCHER_NSMBW_LOGO.png");
+    std::wstring ico = g_dir + L"\\data\\images\\base\\LAUNCHER_ICON.ico";
+    g_iconBig = (HICON)LoadImageW(nullptr, ico.c_str(), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_LOADFROMFILE);
+    g_iconSmall = (HICON)LoadImageW(nullptr, ico.c_str(), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_LOADFROMFILE);
 
     WNDCLASSW wc = {};
     wc.lpfnWndProc = WndProc;
     wc.hInstance = inst;
+    wc.hIcon = g_iconBig;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr;
     wc.lpszClassName = L"ABMarioLauncher";
@@ -1573,6 +1676,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     AdjustWindowRect(&r, style, FALSE);
     HWND h = CreateWindowW(L"ABMarioLauncher", L"AB Mario - Players & Controls", style, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
+    if (g_iconBig) SendMessageW(h, WM_SETICON, ICON_BIG, (LPARAM)g_iconBig);
+    if (g_iconSmall) SendMessageW(h, WM_SETICON, ICON_SMALL, (LPARAM)g_iconSmall);
     ShowWindow(h, show);
 
     g_hook = SetWindowsHookExW(WH_KEYBOARD_LL, KeyHook, inst, 0);
@@ -1588,6 +1693,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     if (g_hook) UnhookWindowsHookEx(g_hook);
     timeEndPeriod(1);
     for (auto* img : g_charImg) delete img;
+    delete g_birdImg;
+    for (Bitmap* b : { g_titleA, g_titleB, g_titleMario, g_logoAB, g_logoNSMBW }) delete b;
     GdiplusShutdown(gdiplusToken);
     return 0;
 }
