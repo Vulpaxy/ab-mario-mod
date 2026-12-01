@@ -447,11 +447,39 @@ end
 -- Damage through the game's inflictDamage (dies via the normal deadBlocks path
 -- when strength runs out). It only picks the damaged sprite, so show it too -
 -- otherwise a hurt helmet pig looks untouched.
+-- The engine runs the game's removeBlocks (which pops whatever is in
+-- deadBlocks) only after physics damage, and armour (a helmet pig's defence)
+-- soaks a stomp's contact - so a pig our hit took to 0 could sit there forever.
+-- Run removeBlocks ourselves after the physics step (not inside the collision
+-- callback, where removing bodies isn't safe).
+local pendingDeaths = {}
+
 local function hurt(o, amount)
   local before = num(o.strength)
   inflictDamage(o, amount)
-  if num(o.strength) > 0 and o.damageSprite and setSprite then pcall(setSprite, o.name, o.damageSprite) end
+  if num(o.strength) > 0 then
+    if o.damageSprite and setSprite then pcall(setSprite, o.name, o.damageSprite) end
+  elseif o.name then
+    pendingDeaths[o.name] = o
+  end
   if o.levelGoal then log(("hit %s: %g -> %g"):format(tostring(o.name), before, num(o.strength))) end
+end
+
+local function flushDeaths()
+  if G.next(pendingDeaths) == nil then return end
+  local w = objects and objects.world
+  local any = false
+  for name, o in pairs(pendingDeaths) do
+    if type(w) == "table" and w[name] and type(deadBlocks) == "table" then
+      deadBlocks[name] = o
+      any = true
+    end
+  end
+  pendingDeaths = {}
+  if any and removeBlocks then
+    local ok, err = pcall(removeBlocks)
+    if not ok then logOnce("rberr" .. tostring(err), "removeBlocks failed: " .. tostring(err)) end
+  end
 end
 
 local function onMarioCollision(other)
@@ -479,7 +507,13 @@ local function onMarioCollision(other)
     S.pendingBonk = true
     log("head-bumped " .. tostring(other.name))
   end
-  if below and other.levelGoal and S.lastVy > 1 and inflictDamage then
+  -- stomp: any landing on a pig (its centre below Mario's feet, so not one
+  -- beside him), however gently - he always bounces off, never stands on it.
+  -- A short cooldown keeps one landing from counting twice.
+  local pr = (okd and type(odef) == "table" and type(odef.radius) == "number") and odef.radius or 1.5
+  local onTop = num(other.y) > num(m.y) + box.h / 2 - 0.2 and math.abs(dx) < box.w / 2 + pr
+  if other.levelGoal and onTop and S.lastVy > -2 and (S.stompCD or 0) <= 0 and inflictDamage then
+    S.stompCD = 0.12
     -- dies through the normal path once its strength runs out (tougher pigs
     -- take more hits and show their bruised sprites meanwhile)
     local pounding = S.pound == "fall" or S.prop == "drill"
@@ -962,6 +996,7 @@ end
 local function step(dt)
   if type(dt) ~= "number" or dt <= 0 or dt > 0.1 then dt = 1 / 30 end
   setupSounds()
+  S.stompCD = (S.stompCD or 0) - dt
 
   local w = objects and objects.world
   if type(w) ~= "table" then return end
@@ -1312,6 +1347,8 @@ local function stepAll(dt)
     end
   end
   for i = 2, #P do pcall(keepOnScreen, P[i]) end
+  local okD, errD = pcall(flushDeaths)
+  if not okD then logOnce("derr" .. tostring(errD), "death error: " .. tostring(errD)) end
   local okA, errA = pcall(stepAbilities, dt)
   if not okA then logOnce("aberr" .. tostring(errA), "ability error: " .. tostring(errA)) end
   S, KEYS = P[1], KEYSETS[1]
