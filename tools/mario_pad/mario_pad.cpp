@@ -841,10 +841,22 @@ std::wstring SelfPath() {
     return p;
 }
 
+// After an update the previous launcher may still be closing for a moment, so
+// keep trying to delete its renamed file for a few seconds in the background.
+std::wstring g_oldLauncher;
+
 void CleanupOldLauncher() {
     std::wstring self = SelfPath();
-    std::wstring old = self.substr(0, self.find_last_of(L"\\/") + 1) + L"AB Mario.old.exe";
-    DeleteFileW(old.c_str());
+    g_oldLauncher = self.substr(0, self.find_last_of(L"\\/") + 1) + L"AB Mario.old.exe";
+    if (GetFileAttributesW(g_oldLauncher.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    HANDLE t = CreateThread(nullptr, 0, [](LPVOID) -> DWORD {
+        for (int i = 0; i < 40; ++i) {
+            if (DeleteFileW(g_oldLauncher.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND) break;
+            Sleep(250);
+        }
+        return 0;
+    }, nullptr, 0, nullptr);
+    if (t) CloseHandle(t);
 }
 
 void CheckForUpdates(HWND h) {
