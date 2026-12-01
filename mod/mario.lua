@@ -83,7 +83,11 @@ local T = {
   poundHang   = 0.25,  -- freeze + flip before dropping
   poundSpeed  = 38,
   poundRadius = 6,     -- units around the landing point that get hit (1.5x Mario)
-  poundDamage = 60,    -- strength removed from blocks in range (pigs die)
+  poundDamage = 60,    -- strength removed from blocks underneath
+  -- pigs: game strengths are small 4, medium 10, helmet 15, large 20,
+  -- grandpa 30, king 100 - a stomp kills a normal pig, a pound does twice that
+  stompDamage = 12,
+  poundPigDamage = 24, -- ground pound / propeller drill
   poundPush   = 9,     -- outward/upward speed given to things in range
   poundShake  = 0,     -- camera shake; 0 = none (user preference; Eagle uses 100)
 }
@@ -461,12 +465,21 @@ local function onMarioCollision(other)
   if dy < -box.h * 0.3 and math.abs(dx) < box.w / 2 + 1 and S.lastVy < -4
      and not S.bumped and inflictDamage and type(other.strength) == "number" then
     S.bumped = true
-    inflictDamage(other, other.levelGoal and (other.strength + 1) or T.poundDamage)
+    inflictDamage(other, other.levelGoal and T.stompDamage or T.poundDamage)
     S.pendingBonk = true
     log("head-bumped " .. tostring(other.name))
   end
   if below and other.levelGoal and S.lastVy > 1 and inflictDamage then
-    inflictDamage(other, num(other.strength) + 1)       -- dies through the normal path
+    -- dies through the normal path once its strength runs out (tougher pigs
+    -- take more hits and show their bruised sprites meanwhile)
+    local pounding = S.pound == "fall" or S.prop == "drill"
+    if pounding then
+      S.poundHits = S.poundHits or {}
+      if not S.poundHits[other.name] then inflictDamage(other, T.poundPigDamage) end
+      S.poundHits[other.name] = true                    -- the landing shock won't hit it again
+    else
+      inflictDamage(other, T.stompDamage)
+    end
     S.pendingBounce = true
     -- NSMBW stomp sound climbs with each chained stomp (reset on landing)
     S.stompCombo = math.min((S.stompCombo or 0) + 1, 7)
@@ -655,8 +668,9 @@ local function approach(v, target, rate)
 end
 
 -- Ground pound landing: only what Mario lands ON is hit (NSMBW: a pound breaks
--- the block underneath, nothing beside it). Pigs underneath die; blocks lose
--- poundDamage strength and break through the game's normal deadBlocks path.
+-- the block underneath, nothing beside it). Pigs underneath lose poundPigDamage
+-- (unless the fall already hit them), blocks poundDamage; both break through
+-- the game's normal deadBlocks path.
 local function poundShock(o)
   local w = objects and objects.world
   if type(w) ~= "table" then return end
@@ -670,14 +684,16 @@ local function poundShock(o)
         if objectContains(name, b, num(o.x) + i * box.w / 3, fy) then under = true; break end
       end
       if under then
-        if inflictDamage and type(b.strength) == "number" then
-          inflictDamage(b, b.levelGoal and (b.strength + 1) or T.poundDamage)
+        local hits = S.poundHits or {}
+        if inflictDamage and type(b.strength) == "number" and not (b.levelGoal and hits[name]) then
+          inflictDamage(b, b.levelGoal and T.poundPigDamage or T.poundDamage)
         end
         pcall(applyImpulse, name, 0, b.mass * T.poundPush * 0.5, num(b.x), num(b.y))   -- shove down
         hit = hit + 1
       end
     end
   end
+  S.poundHits = nil                                     -- next pound starts fresh
   if T.poundShake > 0 then cameraShake = T.poundShake end
   sfx("player_pound")
   log(("pound landed, hit %d objects"):format(hit))
@@ -717,6 +733,9 @@ end
 -- clears birdSpecialtyAvailable)
 local function fireAbility(b, spec)
   if not triggerSpecialty then return end
+  -- the game sets this only for the slingshot's flying bird; Hal's boomerang
+  -- update adds to it every frame (nil there crashed the game)
+  if type(b.angularVelocity) ~= "number" then b.angularVelocity = 0 end
   local fb, cam, ob, bs, bsa = flyingBird, cameraTargetObject, otherBirds, birdSpecialty, birdSpecialtyAvailable
   local ok, err = pcall(triggerSpecialty, b)
   flyingBird, cameraTargetObject, otherBirds, birdSpecialty, birdSpecialtyAvailable = fb, cam, ob, bs, bsa
@@ -751,17 +770,35 @@ local function holdPoint(o)
   return num(o.x) + S.face * (box.w / 2 + 0.9), num(o.y) - box.h * 0.1
 end
 
+-- The slingshot's bird belongs to the aiming/launch code: moving it while the
+-- game still thinks it's loaded crashed the game. Release it the way a launch
+-- does (no drag, slingshot empty, reload timer running), so the game slides the
+-- next bird in as usual while a character carries this one.
+local function inSlingshot(name)
+  return name ~= nil and (name == currentBirdName
+         or (type(selectedBird) == "table" and selectedBird.name == name))
+end
+
+local function takeFromSlingshot(name)
+  if not inSlingshot(name) then return end
+  if cancelBirdDrag then pcall(cancelBirdDrag) end
+  selectedBird, birdSelected = nil, false
+  birdReady, birdFired = false, true
+  local delay = g_bird_reload_delay
+  nextBirdTimer = (type(delay) == "number" and delay > 0) and delay or 1
+  currentBirdName = nil
+  log("took " .. name .. " from the slingshot")
+end
+
 local function findBird(w, o)
   local hx, hy = holdPoint(o)
   local best, bestD
   for name, b in pairs(w) do
     if name ~= S.key and type(b) == "table" and type(b.x) == "number" then
       local ok, def = pcall(getObjectDefinition, name)
-      -- not the slingshot's bird (the aiming/launch code owns it; taking it
-      -- crashes the game) or one hopping over to the slingshot
-      local inSling = (type(selectedBird) == "table" and selectedBird.name == name)
-                      or name == birdToSlingshotBirdName
-      if ok and type(def) == "table" and isBirdDef(def) and not inSling then
+      -- not one hopping over to the slingshot (its animation keeps moving it);
+      -- the slingshot's own bird is fine: takeFromSlingshot releases it first
+      if ok and type(def) == "table" and isBirdDef(def) and name ~= birdToSlingshotBirdName then
         local dx, dy = b.x - hx, num(b.y) - hy
         local d = dx * dx + dy * dy
         if d <= T.carryReach * T.carryReach and (not bestD or d < bestD) then best, bestD = name, d end
@@ -778,6 +815,7 @@ function carry(w, o, run, nvx, nvy, dt)
   if not S.carry and runPressed and not S.pound then
     S.carry = findBird(w, o)
     if S.carry then
+      takeFromSlingshot(S.carry)
       -- Object parameter 2 switches a bird's physics on: level load sets 0 for
       -- waiting birds (the game animates their hops), replaceBird sets 1 for the
       -- one loaded into the slingshot. Turn it on so the bird can be carried/thrown.
@@ -1004,7 +1042,7 @@ local function step(dt)
     S.propHover, S.propSpinCD = T.propSpinHover, T.propSpinCD     -- spin again: brief hover
     sfx("player_propspin")
   elseif S.prop == "float" and poundPressed then
-    S.prop = "drill"                                    -- down while drifting: drill
+    S.prop, S.poundHits = "drill", nil                  -- down while drifting: drill
     sfx("player_drill")
   end
   if S.prop and grounded and S.prop ~= "rise" then     -- landed
@@ -1031,7 +1069,7 @@ local function step(dt)
     end
     nvx = approach(vx, dir * maxSpeed, T.propAirAccel * dt)
   elseif not S.pound and poundPressed and not grounded then
-    S.pound, S.poundTimer = "hang", T.poundHang
+    S.pound, S.poundTimer, S.poundHits = "hang", T.poundHang, nil
     S.spinTimer, S.jumping, S.sprinting, S.pmeter = 0, false, false, 0
     log("ground pound")
   end
