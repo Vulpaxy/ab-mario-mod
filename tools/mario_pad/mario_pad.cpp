@@ -742,7 +742,7 @@ void PlayOnline(HWND h) {
 //   mario_mod.lua         -> data\scripts_common\mario_mod.lua (the mod itself,
 //                            loaded by the game's patched gamelogic)
 // then shows the release notes and restarts the launcher.
-const wchar_t* kVersion = L"1.4.0";
+const wchar_t* kVersion = L"1.5.0";
 const wchar_t* kReleaseApi = L"https://api.github.com/repos/Vulpaxy/ab-mario-mod/releases/latest";
 
 bool HttpGet(const std::wstring& url, std::string& out, std::wstring& err) {
