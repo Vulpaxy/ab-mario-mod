@@ -444,6 +444,16 @@ end
 
 ---------------------------------------------------------------- collisions
 -- Called (via the blockCollision wrapper) for every collision the engine reports.
+-- Damage through the game's inflictDamage (dies via the normal deadBlocks path
+-- when strength runs out). It only picks the damaged sprite, so show it too -
+-- otherwise a hurt helmet pig looks untouched.
+local function hurt(o, amount)
+  local before = num(o.strength)
+  inflictDamage(o, amount)
+  if num(o.strength) > 0 and o.damageSprite and setSprite then pcall(setSprite, o.name, o.damageSprite) end
+  if o.levelGoal then log(("hit %s: %g -> %g"):format(tostring(o.name), before, num(o.strength))) end
+end
+
 local function onMarioCollision(other)
   local w = objects and objects.world
   local m = w and w[S.key]
@@ -465,7 +475,7 @@ local function onMarioCollision(other)
   if dy < -box.h * 0.3 and math.abs(dx) < box.w / 2 + 1 and S.lastVy < -4
      and not S.bumped and inflictDamage and type(other.strength) == "number" then
     S.bumped = true
-    inflictDamage(other, other.levelGoal and T.stompDamage or T.poundDamage)
+    hurt(other, other.levelGoal and T.stompDamage or T.poundDamage)
     S.pendingBonk = true
     log("head-bumped " .. tostring(other.name))
   end
@@ -475,10 +485,10 @@ local function onMarioCollision(other)
     local pounding = S.pound == "fall" or S.prop == "drill"
     if pounding then
       S.poundHits = S.poundHits or {}
-      if not S.poundHits[other.name] then inflictDamage(other, T.poundPigDamage) end
+      if not S.poundHits[other.name] then hurt(other, T.poundPigDamage) end
       S.poundHits[other.name] = true                    -- the landing shock won't hit it again
     else
-      inflictDamage(other, T.stompDamage)
+      hurt(other, T.stompDamage)
     end
     S.pendingBounce = true
     -- NSMBW stomp sound climbs with each chained stomp (reset on landing)
@@ -686,7 +696,7 @@ local function poundShock(o)
       if under then
         local hits = S.poundHits or {}
         if inflictDamage and type(b.strength) == "number" and not (b.levelGoal and hits[name]) then
-          inflictDamage(b, b.levelGoal and T.poundPigDamage or T.poundDamage)
+          hurt(b, b.levelGoal and T.poundPigDamage or T.poundDamage)
         end
         pcall(applyImpulse, name, 0, b.mass * T.poundPush * 0.5, num(b.x), num(b.y))   -- shove down
         hit = hit + 1
