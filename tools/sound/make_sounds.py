@@ -26,6 +26,23 @@ RATE = 44100
 # that have no voice of their own (the optional Wario/Waluigi).
 VOICES = {"MARIO": "MA", "LUIGI": "LU", "YTOAD": "KO", "BTOAD": "KO2", "PLAIN": None}
 
+# Bonus characters whose fan mod ships its own sound archive (README "Bonus
+# characters"): id -> (folder next to AB Mario.exe, voice code it replaced).
+# The princess mods replaced the Toads' voices: Peach's clips are in Blue Toad's
+# (KO2), Daisy's in Yellow Toad's (KO); Rosalina reuses Peach's. (Not the same
+# slots as their models.) Made automatically when the folder holds the mod's
+# wii_mj2d_sound.brsar; otherwise they keep plain sounds.
+BONUS_VOICES = {"PEACH": ("Peach", "KO2"), "DAISY": ("Rosalina and Daisy", "KO"),
+                "ROSALINA": ("Rosalina and Daisy", "KO2")}
+
+
+def bonus_brsar(game, folder):
+    for root, _d, files in os.walk(os.path.join(game, folder)):
+        for f in files:
+            if f.lower() == "wii_mj2d_sound.brsar":
+                return os.path.join(root, f)
+    return None
+
 # clip -> NSMBW sounds mixed together. "voice:" = recorded wave; {V} = voice code.
 CLIPS = {
     "player_jump":       ["SE_PLY_JUMP"],
@@ -82,14 +99,31 @@ def save(path, x):
 def main():
     bs = Brsar(sys.argv[1])
     root = sys.argv[2]
-    ids = sys.argv[3:] or list(VOICES)
+    ids = [i for i in (sys.argv[3:] or list(VOICES)) if i in VOICES]   # bonus ids: below
     cache = {}
+    make(bs, root, ids, VOICES, cache)
+    # bonus characters with their mod's own voices (<game>/data/audio/sfx)
+    game = os.path.abspath(os.path.join(root, "..", "..", ".."))
+    opened = {}
+    for cid, (folder, code) in BONUS_VOICES.items():
+        if sys.argv[3:] and cid not in sys.argv[3:]:
+            continue
+        path = bonus_brsar(game, folder)
+        if not path:
+            continue
+        if path not in opened:
+            opened[path] = (Brsar(path), {})
+        mbs, mcache = opened[path]
+        make(mbs, root, [cid], {cid: code}, mcache)
+
+
+def make(bs, root, ids, voices, cache):
     for cid in ids:
         out = root
         os.makedirs(out, exist_ok=True)
         for clip, specs in CLIPS.items():
-            specs = [s for s in specs if VOICES[cid] or "{V}" not in s]   # PLAIN: no voice
-            parts = [part(bs, s.replace("{V}", VOICES[cid] or ""), cache) for s in specs]
+            specs = [s for s in specs if voices[cid] or "{V}" not in s]   # PLAIN: no voice
+            parts = [part(bs, s.replace("{V}", voices[cid] or ""), cache) for s in specs]
             mix = np.zeros(max(len(p) for p in parts), np.float32)
             for p in parts:
                 mix[:len(p)] += p

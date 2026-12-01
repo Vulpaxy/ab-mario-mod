@@ -59,6 +59,19 @@ CHARACTERS = {
     "WARIO":   ("KinopioKTH", "KB_model", "KH_model", {"player_body.0": "player_body.3",
                                                       "player_head.0": "player_head.3"}),
     "WALUIGI": ("KinopioKTH", "KB_model", "KH_model", {}),
+    # optional: Acht05's "Rosalina & Daisy for New & Newer SMBW" (GameBanana 671397),
+    # unpacked as <extract>/KinopioRD - Daisy in Blue Toad's slot, Rosalina in
+    # Yellow Toad's; they move with the mod's own animations (<extract>/P_rchaRD)
+    # optional: StupidMarioBros1Fan's "Peach & Daisy" (its Daisy isn't used),
+    # unpacked as <extract>/KinopioPD - Peach in Yellow Toad's slot, with the
+    # same animations as Acht05's mod (which is based on it)
+    "PEACH":    ("KinopioPD", "KB_model", "KH_model", {"player_body.0": "player_body.3",
+                                                      "player_head.0": "player_head.3",
+                                                      "player_eye.0": "player_eye.3"}),
+    "DAISY":    ("KinopioRD", "KB_model", "KH_model", {}),
+    "ROSALINA": ("KinopioRD", "KB_model", "KH_model", {"player_body.0": "player_body.3",
+                                                      "player_head.0": "player_head.3",
+                                                      "player_eye.0": "player_eye.3"}),
 }
 
 
@@ -72,6 +85,11 @@ PROPELLER = {
     "WARIO":   ("KinopioKTH", "PLKB_model", "PLKH_model", {"player_plbody.0": "player_plbody.1",
                                                           "player_plhead.0": "player_plhead.1"}),
     "WALUIGI": ("KinopioKTH", "PLKB_model", "PLKH_model", {}),
+    "PEACH":    ("KinopioPD", "PLKB_model", "PLKH_model", {"player_plbody.0": "player_plbody.1",
+                                                          "player_eye.0": "player_eye.3"}),
+    "DAISY":    ("KinopioRD", "PLKB_model", "PLKH_model", {}),
+    "ROSALINA": ("KinopioRD", "PLKB_model", "PLKH_model", {"player_plbody.0": "player_plbody.1",
+                                                          "player_eye.0": "player_eye.3"}),
 }
 
 
@@ -269,6 +287,9 @@ class Mario:
         keep = texel[:, 3] > 0.5
         nrm = w @ N[t]
         nrm /= np.linalg.norm(nrm, axis=-1, keepdims=True) + 1e-9
+        # a surface we can see faces the camera (+z): a normal pointing away is
+        # flipped (fan mods' dresses) and would light it as if facing backwards
+        nrm[nrm[:, 2] < 0] *= -1
         light = 0.5 + 0.55 * np.clip(nrm @ LIGHT, 0, 1)
         vc = w @ C[t]
         rgb = texel[:, :3] * vc[:, :3] * light[:, None]

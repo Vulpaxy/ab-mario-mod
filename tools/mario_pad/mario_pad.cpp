@@ -51,15 +51,15 @@ const WORD kGameVk[MAXP][ACTION_COUNT] = {
 
 // ---------------------------------------------------------------- characters
 // list order: the brothers, their recolours, then the Toads in rainbow order
-// (the last four come from an optional fan mod - README "Bonus characters" -
+// (from WARIO on they come from optional fan mods - README "Bonus characters" -
 // and are listed only when their sprites are installed)
 const wchar_t* kCharIds[] = { L"MARIO", L"LUIGI", L"YMARIO", L"PLUIGI",
                               L"RTOAD", L"OTOAD", L"YTOAD", L"GTOAD", L"BTOAD", L"PTOAD",
-                              L"WARIO", L"WALUIGI", L"RWARIO", L"GWALUIGI" };
+                              L"WARIO", L"WALUIGI", L"RWARIO", L"GWALUIGI", L"PEACH", L"DAISY", L"ROSALINA" };
 const wchar_t* kCharNames[] = { L"Mario", L"Luigi", L"Yellow Mario", L"Purple Luigi",
                                 L"Red Toad", L"Orange Toad", L"Yellow Toad", L"Green Toad", L"Blue Toad", L"Purple Toad",
-                                L"Wario", L"Waluigi", L"Red Wario", L"Green Waluigi" };
-const int CHAR_COUNT = 14;
+                                L"Wario", L"Waluigi", L"Red Wario", L"Green Waluigi", L"Peach", L"Daisy", L"Rosalina" };
+const int CHAR_COUNT = 17;
 const int OPTIONAL_FROM = 10;
 const wchar_t* kDefaultChars[] = { L"MARIO", L"LUIGI", L"YTOAD", L"BTOAD" };   // players 1-4 on a fresh install
 
@@ -759,7 +759,7 @@ void PlayOnline(HWND h) {
 //   mario_mod.lua         -> data\scripts_common\mario_mod.lua (the mod itself,
 //                            loaded by the game's patched gamelogic)
 // then shows the release notes and restarts the launcher.
-const wchar_t* kVersion = L"1.10.0";
+const wchar_t* kVersion = L"1.11.0";
 const wchar_t* kReleaseApi = L"https://api.github.com/repos/Vulpaxy/ab-mario-mod/releases/latest";
 
 bool HttpGet(const std::wstring& url, std::string& out, std::wstring& err) {
@@ -884,13 +884,14 @@ std::wstring SelfPath() {
 // keep trying to delete its renamed file for a few seconds in the background.
 std::wstring g_oldLauncher;
 
-// ---------------------------------------------------------------- bonus folder
-// The optional Wario & Waluigi come from a fan mod that can't be shipped here.
-// Next to the launcher there's a "Wario and Waluigi" folder (made if missing)
-// whose README says where to get the mod and to unzip it into that folder;
-// tools/render/make_sheet.py reads the mod's Kinopio.arc from there.
-const wchar_t* kBonusFolder = L"Wario and Waluigi";
-const char* kBonusReadme =
+// ---------------------------------------------------------------- bonus folders
+// Optional characters come from fan mods that can't be shipped here. Next to the
+// launcher there's one folder per mod (made if missing) whose README says where
+// to get the mod and to unzip it into that folder; tools/render/make_sheet.py
+// reads the mod's archives from there.
+struct BonusFolder { const wchar_t* folder; const char* readme; };
+
+const char* kWarioReadme =
     "Wario & Waluigi - optional bonus characters for AB Mario\r\n"
     "=======================================================\r\n"
     "\r\n"
@@ -912,16 +913,73 @@ const char* kBonusReadme =
     "The mod belongs to its authors (license: CC BY-NC-ND 4.0). Please download it\r\n"
     "from its GameBanana page and don't re-upload it or what's made from it.\r\n";
 
+const char* kRosalinaReadme =
+    "Rosalina & Daisy - optional bonus characters for AB Mario\r\n"
+    "========================================================\r\n"
+    "\r\n"
+    "This folder is empty on purpose. Rosalina and Daisy come from a separate fan\r\n"
+    "mod for New Super Mario Bros. Wii, which isn't included with AB Mario:\r\n"
+    "\r\n"
+    "  \"Rosalina & Daisy for New & Newer SMBW\" by Acht05\r\n"
+    "  (emblems by MikeSelcouth; based on StupidMarioBros1Fan's Peach & Daisy mod,\r\n"
+    "  Penguin Suit concept by Kei, character-change code by mkwcat)\r\n"
+    "  https://gamebanana.com/mods/671397\r\n"
+    "\r\n"
+    "1. Download the New SMBWii version (rosalina_and_daisy_for_newsmbw_...zip)\r\n"
+    "   from that page - not the Newer SMBWii one.\r\n"
+    "2. Unzip it and put everything from it in THIS folder (its Kinopio.arc and\r\n"
+    "   P_rcha.arc must end up in here, in any subfolder; the rest can come along).\r\n"
+    "3. Run the \"Bonus characters\" step from the AB Mario Mod README. It reads\r\n"
+    "   the mod from this folder and makes Rosalina and Daisy, moving with the\r\n"
+    "   mod's own animations.\r\n"
+    "4. Restart AB Mario.exe - they appear at the end of the character list.\r\n"
+    "\r\n"
+    "The mod belongs to its authors (license: CC BY-NC-ND 4.0). Please download it\r\n"
+    "from its GameBanana page and don't re-upload it or what's made from it.\r\n";
+
+const char* kPeachReadme =
+    "Peach - optional bonus character for AB Mario\r\n"
+    "=============================================\r\n"
+    "\r\n"
+    "This folder is empty on purpose. Peach comes from a separate fan mod for New\r\n"
+    "Super Mario Bros. Wii, which isn't included with AB Mario:\r\n"
+    "\r\n"
+    "  \"Peach & Daisy\" by StupidMarioBros1Fan (model edits, dress animations\r\n"
+    "  and icons by StupidMarioBros1Fan)\r\n"
+    "  Release video with the download link (use the NSMBW Version):\r\n"
+    "  https://www.youtube.com/watch?v=w7DS45UM2og\r\n"
+    "\r\n"
+    "1. Download the NSMBW version from the link in that video's description.\r\n"
+    "2. Unzip it and put everything from it in THIS folder (its Kinopio.arc and\r\n"
+    "   P_rcha.arc, under File Path\\Object, must end up in here; the rest can\r\n"
+    "   come along).\r\n"
+    "3. Run the \"Bonus characters\" step from the AB Mario Mod README. It reads\r\n"
+    "   the mod from this folder and makes Peach, moving with the mod's own\r\n"
+    "   animations. (The mod's Daisy isn't used: Daisy comes from the\r\n"
+    "   \"Rosalina and Daisy\" folder.)\r\n"
+    "4. Restart AB Mario.exe - Peach appears at the end of the character list.\r\n"
+    "\r\n"
+    "The mod belongs to StupidMarioBros1Fan. Please download it from the author's\r\n"
+    "own link and don't re-upload it or what's made from it.\r\n";
+
+const BonusFolder kBonusFolders[] = {
+    { L"Wario and Waluigi", kWarioReadme },
+    { L"Rosalina and Daisy", kRosalinaReadme },
+    { L"Peach", kPeachReadme },
+};
+
 void EnsureBonusFolder() {
-    std::wstring dir = g_dir + L"\\" + kBonusFolder;
-    CreateDirectoryW(dir.c_str(), nullptr);                 // fine if it already exists
-    std::wstring readme = dir + L"\\README.txt";
-    if (GetFileAttributesW(readme.c_str()) != INVALID_FILE_ATTRIBUTES) return;
-    HANDLE f = CreateFileW(readme.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return;
-    DWORD w = 0;
-    WriteFile(f, kBonusReadme, (DWORD)strlen(kBonusReadme), &w, nullptr);
-    CloseHandle(f);
+    for (const BonusFolder& b : kBonusFolders) {
+        std::wstring dir = g_dir + L"\\" + b.folder;
+        CreateDirectoryW(dir.c_str(), nullptr);             // fine if it already exists
+        std::wstring readme = dir + L"\\README.txt";
+        if (GetFileAttributesW(readme.c_str()) != INVALID_FILE_ATTRIBUTES) continue;
+        HANDLE f = CreateFileW(readme.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (f == INVALID_HANDLE_VALUE) continue;
+        DWORD w = 0;
+        WriteFile(f, b.readme, (DWORD)strlen(b.readme), &w, nullptr);
+        CloseHandle(f);
+    }
 }
 
 void CleanupOldLauncher() {

@@ -166,7 +166,10 @@ class Model:
         self.bone_by_name = {b.name: b for b in self.bones}
         self.bone_by_node = {b.node: b for b in self.bones}
 
-        self.arrays = {k: [_array(r, a, k) for a in g[k].values()] for k in ("verts", "normals", "colors", "uvs")}
+        # arrays by their own ID (header +0x10) - usually the same as their order, but
+        # edited models (e.g. fan mods) can store them out of order or skip IDs
+        self.arrays = {k: {r.u32(a + 0x10): _array(r, a, k) for a in g[k].values()}
+                       for k in ("verts", "normals", "colors", "uvs")}
         self.polys = [Polygon(r, p) for p in g["objs"].values()]
         self.materials = []
         for m in g["mats"].values():
@@ -210,7 +213,7 @@ class Model:
         for poly in self.polys:
             mat = self.materials[self.poly_mat.get(poly.index, 0)]
             pos = self.arrays["verts"][poly.ids["verts"]]
-            nrm = self.arrays["normals"][poly.ids["normals"]] if poly.ids["normals"] >= 0 else None
-            clr = self.arrays["colors"][poly.ids["colors"]] if poly.ids["colors"] >= 0 else None
-            uv = self.arrays["uvs"][poly.ids["uvs"]] if poly.ids["uvs"] >= 0 else None
+            nrm = self.arrays["normals"].get(poly.ids["normals"])
+            clr = self.arrays["colors"].get(poly.ids["colors"])
+            uv = self.arrays["uvs"].get(poly.ids["uvs"])
             yield mat, poly, parse_display_list(self.r, poly), pos, nrm, clr, uv

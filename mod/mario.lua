@@ -99,12 +99,14 @@ local BASE_DEF = "WoodBlock5"
 -- names: <ID>_<STATE>_<R|L>_<n>. Players use their own character's prefix (S.char).
 local FRAMES = type(MARIO_FRAMES) == "table" and MARIO_FRAMES or {}   -- from mario_frames.lua
 local CHAR_IDS = { "MARIO", "LUIGI", "YMARIO", "PLUIGI", "RTOAD", "OTOAD", "YTOAD", "GTOAD", "BTOAD", "PTOAD",
-                   "WARIO", "WALUIGI", "RWARIO", "GWALUIGI" }   -- last four: optional mod (README)
+                   "WARIO", "WALUIGI", "RWARIO", "GWALUIGI", "PEACH", "DAISY", "ROSALINA" }   -- from WARIO on: optional mods (README)
 -- recoloured characters (tools/render/make_recolors.py) use their original's
--- voice; the optional Wario/Waluigi have none: plain sound effects (plain_*.wav)
+-- voice; Wario and Waluigi's mod has none: plain sound effects (plain_*.wav)
 local VOICE = { YMARIO = "mario", PLUIGI = "luigi",
                 RTOAD = "btoad", OTOAD = "btoad", GTOAD = "btoad", PTOAD = "btoad",
-                WARIO = "plain", WALUIGI = "plain", RWARIO = "plain", GWALUIGI = "plain" }
+                WARIO = "plain", WALUIGI = "plain", RWARIO = "plain", GWALUIGI = "plain",
+                -- Peach, Daisy, Rosalina: their mods' own voices (peach_*.wav ...)
+              }
 
 -- One fixed set of internal game keys per player. AB Mario.exe (tools/mario_pad)
 -- maps each player's own keyboard/controller bindings onto their set and keeps
@@ -262,13 +264,26 @@ local function readConfig()
 end
 
 ---------------------------------------------------------------- definition
+-- the standing physics box, and the player's current one: half as tall while
+-- "low" (crouching or ground pounding - NSMBW shrinks the hitbox the same way)
+local function stdBox()
+  return type(MARIO_BOX) == "table" and MARIO_BOX or { w = 2.1, h = 4.3 }
+end
+
+function bodyBox()
+  local b = stdBox()
+  if S and S.low then return { w = b.w, h = b.h / 2 } end
+  return b
+end
+
 -- One definition per character ("PLAYERDEF_<ID>"): its base and damage sprites
 -- are that character's own idle frame. (A shared definition made the game's
--- collision/damage code flash Mario frames on Luigi and the Toads.)
-local function ensureDefinition()
+-- collision/damage code flash Mario frames on Luigi and the Toads.) "_LOW" is
+-- the same with a half-height box.
+local function ensureDefinition(low)
   local defs = type(blockTable) == "table" and blockTable.blocks
   if type(defs) ~= "table" then return BASE_DEF end
-  local name = "PLAYERDEF_" .. (S.char or "MARIO")
+  local name = "PLAYERDEF_" .. (S.char or "MARIO") .. (low and "_LOW" or "")
   if defs[name] then return name end
   local base = defs[BASE_DEF]
   if type(base) ~= "table" then return BASE_DEF end
@@ -281,7 +296,7 @@ local function ensureDefinition()
   -- the character's sprite sheet (<ID>_SHEET_1, loaded via the loadlist patch) and
   -- a fixed physics box in units, so the box doesn't change with the frame shown
   local box = type(MARIO_BOX) == "table" and MARIO_BOX or { w = 2.1, h = 4.3 }
-  d.sprite, d.width, d.height = first, box.w, box.h
+  d.sprite, d.width, d.height = first, box.w, low and box.h / 2 or box.h
   if type(base.damageSprites) == "table" then         -- damage levels show this character
     d.damageSprites = {}
     for k, v in pairs(base.damageSprites) do
@@ -494,6 +509,18 @@ local function flushDeaths()
   end
 end
 
+-- the level's ground and other fixed blocks (static collider, immovable /
+-- staticGround material, no mass): never broken by the player's moves
+function isTerrain(o, def)
+  local ct = type(blockTable) == "table" and blockTable.collider_types
+  if type(def) == "table" then
+    if ct and ct.static ~= nil and def.collider == ct.static then return true end
+    if def.materialName == "immovable" or def.materialName == "staticGround" then return true end
+  end
+  if o.materialName == "immovable" or o.materialName == "staticGround" then return true end
+  return num(o.mass) <= 0
+end
+
 local function onMarioCollision(other)
   local w = objects and objects.world
   local m = w and w[S.key]
@@ -511,9 +538,10 @@ local function onMarioCollision(other)
   end
   -- head-bump: jumping up into something from below damages it (NSMBW bricks);
   -- once per jump so a single bump can't hit repeatedly
-  local box = type(MARIO_BOX) == "table" and MARIO_BOX or { w = 2.1, h = 4.3 }
+  local box = bodyBox()                  -- current body (half height while low)
   if dy < -box.h * 0.3 and math.abs(dx) < box.w / 2 + 1 and S.lastVy < -4
-     and not S.bumped and inflictDamage and type(other.strength) == "number" then
+     and not S.bumped and inflictDamage and type(other.strength) == "number"
+     and not isTerrain(other, okd and odef) then
     S.bumped = true
     hurt(other, other.levelGoal and T.stompDamage or T.poundDamage)
     S.pendingBonk = true
@@ -691,9 +719,9 @@ end
 ---------------------------------------------------------------- slopes
 -- A frictionless box catches its corner on ramps and slides down them when idle.
 -- Measure the ground under and just ahead of Mario, then steer along it: climb
--- or hug slopes up to SLOPE_MAX (NSMBW's steepest walkable slope is 45 deg; a
--- little margin for uneven Angry Birds terrain), anything steeper is a wall.
-local SLOPE_MAX = math.rad(50)
+-- or hug slopes up to SLOPE_MAX (75 deg: well past NSMBW's 45, so the towers'
+-- tilted planks and rubble are walkable), anything steeper is a wall.
+local SLOPE_MAX = math.rad(75)
 
 -- First solid y going down from y0 to y1 at x (nil if none). y grows downward.
 local function surfaceY(w, x, y0, y1)
@@ -712,7 +740,7 @@ local function surfaceY(w, x, y0, y1)
 end
 
 function followSlope(w, o, dir, nvx, nvy)
-  local box = type(MARIO_BOX) == "table" and MARIO_BOX or { w = 2.1, h = 4.3 }
+  local box = bodyBox()                  -- current body (half height while low)
   local feet = num(o.y) + box.h / 2
   local here = surfaceY(w, num(o.x), feet - 1.0, feet + 0.8)
   if not here then return nvx, nvy end
@@ -740,7 +768,7 @@ function followSlope(w, o, dir, nvx, nvy)
 end
 
 local function wallBeside(w, o, side)
-  local box = type(MARIO_BOX) == "table" and MARIO_BOX or { w = 2.1, h = 4.3 }
+  local box = bodyBox()                  -- current body (half height while low)
   local px = num(o.x) + side * (box.w / 2 + 0.25)
   local y = num(o.y)
   return solidAt(w, px, y - box.h * 0.3) or solidAt(w, px, y) or solidAt(w, px, y + box.h * 0.25)
@@ -759,7 +787,7 @@ end
 local function poundShock(o)
   local w = objects and objects.world
   if type(w) ~= "table" then return end
-  local box = type(MARIO_BOX) == "table" and MARIO_BOX or { w = 2.1, h = 4.3 }
+  local box = bodyBox()                  -- current body (half height while low)
   local fy = num(o.y) + box.h / 2 + 0.4                -- just under his feet
   local hit = 0
   for name, b in pairs(w) do
@@ -851,7 +879,7 @@ local function stepAbilities(dt)
 end
 
 local function holdPoint(o)
-  local box = type(MARIO_BOX) == "table" and MARIO_BOX or { w = 2.1, h = 4.3 }
+  local box = bodyBox()                  -- current body (half height while low)
   return num(o.x) + S.face * (box.w / 2 + 0.9), num(o.y) - box.h * 0.1
 end
 
@@ -1034,6 +1062,38 @@ local function showFrame(o, dt, grounded, onWall, dir, vx, nvx, nvy)
   end
 end
 
+-- Swap the player's body for the low (half height) or standing one, keeping the
+-- feet where they are and the speed. Standing up needs room above: if something
+-- is in the way he stays low (ducking under it). Returns the body and whether
+-- he's low now.
+local function setLow(w, o, want)
+  if (S.low or false) == want then return o, S.low or false end
+  local box = stdBox()
+  local feet = num(o.y) + (S.low and box.h / 4 or box.h / 2)
+  if not want then                                       -- room to stand up?
+    local top = feet - box.h + 0.15
+    for i = -1, 1 do
+      if solidAt(w, num(o.x) + i * box.w * 0.4, top) then return o, true end
+    end
+  end
+  local vx, vy = getVelocity(S.key)
+  if type(vx) == "table" then vx, vy = vx.x, vx.y end
+  local x, y = num(o.x), feet - (want and box.h / 4 or box.h / 2)
+  pcall(removeObject, S.key)
+  local ok, res = pcall(createObject, blockTable, ensureDefinition(want), S.name, x, y)
+  if not (ok and res) then
+    log("body swap failed: " .. tostring(res))
+    S.key, S.low = nil, false                            -- respawns next step
+    return nil, false
+  end
+  S.key, S.low = type(res) == "string" and res or S.name, want
+  if setFilterCategory then pcall(setFilterCategory, S.key, MARIO_CATEGORY) end
+  pcall(setVelocity, S.key, num(vx), num(vy))
+  S.lastSprite = nil                                     -- show the right frame on it
+  logOnce("lowbody" .. tostring(want), (want and "low" or "standing") .. " body: " .. tostring(S.key))
+  return w[S.key], want
+end
+
 local function step(dt)
   if type(dt) ~= "number" or dt <= 0 or dt > 0.1 then dt = 1 / 30 end
   setupSounds()
@@ -1052,7 +1112,7 @@ local function step(dt)
     S.spawnCooldown = S.spawnCooldown - dt
     if S.spawnCooldown > 0 then return end
     S.spawnCooldown = 1
-    S.key = spawn(w)
+    S.key, S.low = spawn(w), false
     o = S.key and w[S.key]
     if not o then return end
     if setFilterCategory then pcall(setFilterCategory, S.key, MARIO_CATEGORY) end
@@ -1092,7 +1152,7 @@ local function step(dt)
   -- On slopes he moves up/down while walking, so "vertical speed ~0" fails and
   -- he'd show air frames: also count solid ground right under his feet.
   if not grounded and not S.jumping and not S.prop and not S.pound and vy > -3 then
-    local box = type(MARIO_BOX) == "table" and MARIO_BOX or { w = 2.1, h = 4.3 }
+    local box = bodyBox()                  -- current body (half height while low)
     local feet = num(o.y) + box.h / 2
     if surfaceY(w, num(o.x), feet - 0.3, feet + 0.6) then
       grounded, S.groundTimer = true, T.coyoteTime
@@ -1114,6 +1174,12 @@ local function step(dt)
   local dir = (right and 1 or 0) - (left and 1 or 0)
   -- crouch: hold down on the ground; no walking (slide to a stop), can still jump
   S.crouching = grounded and poundHeld and not S.pound
+  -- low body while crouching or ground pounding (not the propeller drill);
+  -- under something too low to stand up in, he stays crouched
+  local nowLow
+  o, nowLow = setLow(w, o, S.crouching or S.pound ~= nil)
+  if not o then return end
+  if nowLow and not S.pound and grounded then S.crouching = true end
   if S.crouching then dir = 0 end
   local onWall = false
 

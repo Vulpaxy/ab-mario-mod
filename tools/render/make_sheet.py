@@ -95,21 +95,68 @@ def pose(anim, frame, ch):
     return out
 
 
+def feet_and_top_anim(ch, anim):
+    pts = ch.view_points(pose(anim, 0, ch), YAW)
+    return pts, pts[:, 1].min(), pts[:, 1].max()
+
+
 def feet_and_top(ch, A, r):
     pts = ch.view_points(pose(Chr0(r, A["wait"]), 0, ch), YAW)
     return pts, pts[:, 1].min(), pts[:, 1].max()
 
 
-def build(ch, char_id, ppu, A, r, out_dir, states=STATES, sheet_name=None):
+class Anims:
+    """Animation lookup: the shared set, with a Toad slot's own versions
+    (prefix + name, e.g. KB_wait) taking precedence when given."""
+    def __init__(self, r, A, toad=None, prefix="KB_"):
+        self.r, self.A, self.toad, self.prefix = r, A, toad, prefix
+
+    def is_toad(self, name):
+        return bool(self.toad) and self.prefix + name in self.toad[1]
+
+    def __getitem__(self, name):
+        if self.is_toad(name):
+            return Chr0(self.toad[0], self.toad[1][self.prefix + name])
+        return Chr0(self.r, self.A[name])
+
+
+# States where the mod uses the half-height body (crouch, ground pound): that
+# body's centre is a quarter of the standing height lower, so these frames are
+# pinned that much lower to keep the feet on the ground (tools/render/low_pivots.py
+# applies the same to sheets made before this).
+LOW_STATES = ("CROUCH", "POUNDHANG", "POUND", "POUNDLAND")
+
+
+def low_pivot_shift(sprite_name):
+    state = sprite_name.split("_")[1]
+    return round(BOX_H * PX_PER_UNIT / 4) if state in LOW_STATES else 0
+
+
+# grounded poses: for characters with their own (dress) animations, each frame
+# sits on its own lowest point, so the hem rests on the ground whatever the
+# animation does with the root
+GROUND_STATES = ("IDLE", "WALK", "RUN", "DASH", "SKID", "CROUCH", "CARRY", "CARRYWALK", "THROW", "POUNDLAND")
+
+
+def build(ch, char_id, ppu, A, r, out_dir, states=STATES, sheet_name=None, shift_y=0, toad=None, prefix="KB_",
+          snap_ground=False):
     sheet_name = sheet_name or f"{char_id}_SHEET_1"
-    pts, feet_y, _ = feet_and_top(ch, A, r)
+    anims = Anims(r, A, toad, prefix)
+    pts, feet_y, _ = feet_and_top(ch, A, r)                 # ground line: the shared "wait"
     anchor = np.array([(pts[:, 0].min() + pts[:, 0].max()) / 2, feet_y, 0])
+    # the Toad file's moves place the root at a different height: shift them so
+    # their standing feet land on the same ground line
+    toad_anchor = anchor
+    if toad and anims.is_toad("wait"):
+        _, toad_feet, _ = feet_and_top_anim(ch, anims["wait"])
+        toad_anchor = anchor + np.array([0, toad_feet - feet_y, 0])
     pivot = (CELL_W // 2, CELL_H // 2 - 10)       # leaves ~63 px below the feet for flips
     feet_px = (pivot[0], pivot[1] + BOX_H * PX_PER_UNIT / 2)
 
     frames, counts = [], {}
     for state, anim_name, spec in states:
-        anim = Chr0(r, A[anim_name])
+        anim = anims[anim_name]
+        frame_anchor = toad_anchor if anims.is_toad(anim_name) else anchor
         if isinstance(spec, str) and spec.startswith("yaw"):     # "yawN" or "yawN@frame"
             n, _, fr = spec[3:].partition("@")
             n, fr = int(n), float(fr) if fr else anim.frames / 2
@@ -118,9 +165,13 @@ def build(ch, char_id, ppu, A, r, out_dir, states=STATES, sheet_name=None):
             jobs = [(fr, YAW) for fr in spec]
         counts[state] = len(jobs)
         for i, (fr, yaw) in enumerate(jobs):
+            local = pose(anim, fr, ch)
+            if snap_ground and state in GROUND_STATES:
+                low = ch.view_points(local, yaw)[:, 1].min()
+                frame_anchor = np.array([anchor[0], low, 0])
             pad = (CELL_H - CELL_W) // 2                     # render square, crop to width
-            img, _, _ = ch.render(pose(anim, fr, ch), size=CELL_H, yaw=yaw, ppu=ppu,
-                                  anchor=anchor, origin=(feet_px[0] + pad, feet_px[1]))
+            img, _, _ = ch.render(local, size=CELL_H, yaw=yaw, ppu=ppu,
+                                  anchor=frame_anchor, origin=(feet_px[0] + pad, feet_px[1] + shift_y))
             img = img.crop((pad, 0, pad + CELL_W, CELL_H))
             frames.append((f"{char_id}_{state}_R_{i}", img))
             frames.append((f"{char_id}_{state}_L_{i}", img.transpose(Image.FLIP_LEFT_RIGHT)))
@@ -134,7 +185,7 @@ def build(ch, char_id, ppu, A, r, out_dir, states=STATES, sheet_name=None):
         x, y = (i % cols) * CELL_W, (i // cols) * CELL_H
         sheet.paste(img, (x, y))
         px = pivot[0] if "_R_" in name else CELL_W - pivot[0]
-        entries.append((name, x, y, CELL_W, CELL_H, px, pivot[1]))
+        entries.append((name, x, y, CELL_W, CELL_H, px, pivot[1] + low_pivot_shift(name)))
     # The game's sheets use premultiplied alpha (colour <= alpha everywhere);
     # straight alpha shows up in game as a white/light outline.
     a = np.asarray(sheet).astype(np.float32)
@@ -148,33 +199,63 @@ def build(ch, char_id, ppu, A, r, out_dir, states=STATES, sheet_name=None):
     return counts
 
 
-BONUS_IDS = ("WARIO", "WALUIGI")
-BONUS_FOLDER = "Wario and Waluigi"      # next to AB Mario.exe in the game folder
+# Optional characters from fan mods (README "Bonus characters"). The player
+# unzips each mod into its folder next to AB Mario.exe; the archives listed are
+# found there (any subfolder) and unpacked into the NSMBW extract, where
+# render.py's entries for these ids look. anims: the mod's own animations, used
+# instead of the game's for its characters.
+BONUS = {
+    "Wario and Waluigi": {"ids": ("WARIO", "WALUIGI"),
+                          "arcs": {"Kinopio.arc": "KinopioKTH"}, "anims": None},
+    "Rosalina and Daisy": {"ids": ("ROSALINA", "DAISY"),
+                           "arcs": {"Kinopio.arc": "KinopioRD", "P_rcha.arc": "P_rchaRD", "K_rcha.arc": "K_rchaRD"},
+                           "anims": "P_rchaRD", "toad_anims": "K_rchaRD"},
+    "Peach": {"ids": ("PEACH",),
+              "arcs": {"Kinopio.arc": "KinopioPD", "P_rcha.arc": "P_rchaPD", "K_rcha.arc": "K_rchaPD"},
+              "anims": "P_rchaPD", "toad_anims": "K_rchaPD"},
+}
+# toad_anims: the Toad slot's own versions of some moves (K_rcha: KB_wait,
+# KB_roll_jump, KB_stoop... / PLKB_* for the propeller suit). NSMBW uses them
+# instead of the shared ones for whoever is in a Toad slot, and the princess mods
+# animate the dress there - the shared "wait" leaves their arms in the T-pose.
 
 
-def prepare_bonus(extract, out_dir):
-    """Wario/Waluigi come from KTH's optional mod (README "Bonus characters"): the
-    player unzips it into <game>/Wario and Waluigi. Unpack its Kinopio.arc as
-    <extract>/KinopioKTH, where render.py's WARIO/WALUIGI entries look."""
-    target = os.path.join(extract, "KinopioKTH")
+MAX_BONUS_HEIGHT = 1.2       # x Mario's standing height (Luigi is ~1.1)
+PROP_SHIFT = 40              # px lower for mods with their own (taller) propeller poses
+
+
+def bonus_of(cid):
+    return next(((folder, b) for folder, b in BONUS.items() if cid in b["ids"]), (None, None))
+
+
+def prepare_bonus(extract, out_dir, folder, arcs):
+    """Unpack a bonus mod's archives from <game>/<folder> into the extract."""
     game = os.path.abspath(os.path.join(out_dir, "..", "..", ".."))   # <game>/data/images/base
-    folder = os.path.join(game, BONUS_FOLDER)
-    arcs = [os.path.join(root, f) for root, _d, files in os.walk(folder) for f in files if f.lower() == "kinopio.arc"]
-    if arcs:
-        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        import u8_extract                                         # tools/u8_extract.py
-        u8_extract.extract(arcs[0], target)
-        return
-    if not os.path.exists(os.path.join(target, "g3d", "model.brres")):
-        sys.exit(f"Wario/Waluigi: put the contents of KTH's mod zip in {folder} "
-                 "(see the README.txt there), then run this again.")
+    src = os.path.join(game, folder)
+    found = {}
+    for root, _d, files in os.walk(src):
+        for f in files:
+            for want in arcs:
+                # prefer the copy in an Object folder (mods ship cutscene copies too)
+                if f.lower() == want.lower() and (want not in found or "object" in root.lower()):
+                    found[want] = os.path.join(root, f)
+    missing = [a for a, dest in arcs.items()
+               if a not in found and not os.path.exists(os.path.join(extract, dest, "g3d", "model.brres"))]
+    if missing:
+        sys.exit(f"{folder}: put the contents of the mod's zip in {src} (see the README.txt there), "
+                 f"then run this again. Missing: {', '.join(missing)}")
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    import u8_extract                                             # tools/u8_extract.py
+    for a, path in found.items():
+        u8_extract.extract(path, os.path.join(extract, arcs[a]))
 
 
 def main():
     extract, anims_path, out_dir, frames_lua = sys.argv[1:5]
     ids = sys.argv[5:] or ["MARIO", "LUIGI", "YTOAD", "BTOAD"]
-    if any(i in BONUS_IDS for i in ids):
-        prepare_bonus(extract, out_dir)
+    for folder, b in BONUS.items():
+        if any(i in b["ids"] for i in ids):
+            prepare_bonus(extract, out_dir, folder, b["arcs"])
     r, f = open_brres(anims_path)
     A = f["AnmChr(NW4R)"]
     # one pixel scale for everyone, set by Mario's standing height
@@ -186,9 +267,32 @@ def main():
     counts = None
     for cid in ids:
         ch = mario if cid == "MARIO" else Mario.character(extract, cid)
-        counts = build(ch, cid, ppu, A, r, out_dir)
+        # a bonus mod's own animations for its characters (frame counts are set by
+        # STATES, so they still match everyone else's)
+        _folder, b = bonus_of(cid)
+        cr, cA, toad = r, A, None
+        if b and b["anims"]:
+            cr, cf = open_brres(os.path.join(extract, b["anims"], "g3d", "model.brres"))
+            cA = cf["AnmChr(NW4R)"]
+        if b and b.get("toad_anims"):
+            tr, tf = open_brres(os.path.join(extract, b["toad_anims"], "g3d", "model.brres"))
+            toad = (tr, tf["AnmChr(NW4R)"])
+        # mod characters taller than MAX_BONUS_HEIGHT x Mario are scaled down to it,
+        # so they don't dwarf the others or poke out of the sprite cells
+        cppu = ppu
+        if b:
+            _, cfeet, ctop = (feet_and_top_anim(ch, Anims(cr, cA, toad)["wait"]) if toad
+                              else feet_and_top(ch, cA, cr))
+            tall = (ctop - cfeet) / (top - feet)
+            if tall > MAX_BONUS_HEIGHT:
+                cppu = ppu * MAX_BONUS_HEIGHT / tall
+                print(f"{cid}: {tall:.2f}x Mario's height -> scaled to {MAX_BONUS_HEIGHT}x")
+        counts = build(ch, cid, cppu, cA, cr, out_dir, toad=toad, snap_ground=bool(b and b["anims"]))
         prop = Mario.character(extract, cid, propeller=True)
-        counts.update(build(prop, cid, ppu, A, r, out_dir, PROP_STATES, f"{cid}_SHEET_2"))
+        # tall mod characters' propeller poses lift them up out of the cell top:
+        # draw those frames lower (they're only shown in mid-air)
+        counts.update(build(prop, cid, cppu, cA, cr, out_dir, PROP_STATES, f"{cid}_SHEET_2",
+                            shift_y=PROP_SHIFT if b and b["anims"] else 0, toad=toad, prefix="PLKB_"))
 
     with open(frames_lua, "w", newline="\n") as fh:
         fh.write("-- generated by tools/render/make_sheet.py: frames per player state\n")
