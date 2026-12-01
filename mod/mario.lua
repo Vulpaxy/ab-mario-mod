@@ -86,8 +86,8 @@ local T = {
   poundDamage = 60,    -- strength removed from blocks underneath
   -- pigs: game strengths are small 4, medium 10, helmet 15, large 20,
   -- grandpa 30, king 100 - a stomp kills a normal pig, a pound does twice that
-  stompDamage = 12,
-  poundPigDamage = 24, -- ground pound / propeller drill
+  stompDamage = 10,
+  poundPigDamage = 20, -- ground pound / propeller drill
   poundPush   = 9,     -- outward/upward speed given to things in range
   poundShake  = 0,     -- camera shake; 0 = none (user preference; Eagle uses 100)
 }
