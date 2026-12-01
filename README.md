@@ -23,7 +23,7 @@ sprites, animations, voices and sound effects) is generated on your machine from
 - **Propeller suit:** launch, slow drift, spin-hover, drill.
 - **Interaction:** stomp pigs (combo sounds climb like NSMBW), ground-pound or
   head-bump blocks to damage them, carry and throw birds, birds pass through you.
-- **Multiplayer:** 1-4 local players, each with their own character, device
+- **Multiplayer:** 1-4 players (local, or online via Parsec), each with their own character, device
   (keyboard and/or controller, listed by name) and control mapping. The camera
   follows player 1.
 - **Launcher (`AB Mario.exe`):** players, characters, devices and controls;
@@ -106,6 +106,32 @@ CXX="/path/to/llvm-mingw/bin/x86_64-w64-mingw32-clang++"
    ```
 
 7. Start **`AB Mario.exe`** in `$GAME`, choose players/characters/controls, press **Play**.
+
+## Playing online
+
+The mod has no netcode. Instead, one person hosts the game and friends stream
+it with [Parsec](https://parsec.app) (free), getting video, sound and their own
+controller on the host's PC. Friends don't need either game or the mod.
+
+1. Everyone installs Parsec and makes an account. The host sets everything up as
+   above.
+2. The host invites friends (Parsec: *Share* → invite link, or add them as
+   friends). Once a friend has joined, the host makes sure the friend's
+   **Gamepad** permission is on.
+3. Each friend's controller now shows up on the host's PC as an Xbox controller.
+   In the launcher, set each friend's player (2-4) to *Plays with* → that
+   controller, then press **Play**.
+
+Tips:
+- Friends should use **controllers**. Keyboard input from Parsec guests goes
+  into the host's keyboard, so it would control player 1.
+- Windows supports at most 4 Xbox-style controllers at once, counting the
+  host's own.
+- Connect the friends first and pick their controllers after, because the
+  launcher only lists controllers that are plugged in (or connected through Parsec).
+
+Steam Remote Play Together works the same way. Add `AB Mario.exe` to Steam as a
+non-Steam game, then invite friends from the Steam overlay.
 
 ## How it works (short version)
 
