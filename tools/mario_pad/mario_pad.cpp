@@ -50,9 +50,10 @@ const WORD kGameVk[MAXP][ACTION_COUNT] = {
 };
 
 // ---------------------------------------------------------------- characters
-const wchar_t* kCharIds[] = { L"MARIO", L"LUIGI", L"YTOAD", L"BTOAD" };
-const wchar_t* kCharNames[] = { L"Mario", L"Luigi", L"Yellow Toad", L"Blue Toad" };
-const int CHAR_COUNT = 4;
+const wchar_t* kCharIds[] = { L"MARIO", L"LUIGI", L"YTOAD", L"BTOAD", L"RTOAD", L"OTOAD", L"GTOAD", L"PTOAD" };
+const wchar_t* kCharNames[] = { L"Mario", L"Luigi", L"Yellow Toad", L"Blue Toad",
+                                L"Red Toad", L"Orange Toad", L"Green Toad", L"Purple Toad" };
+const int CHAR_COUNT = 8;
 
 // ---------------------------------------------------------------- pad inputs
 enum { XI_DUP, XI_DDOWN, XI_DLEFT, XI_DRIGHT, XI_START, XI_BACK, XI_LS, XI_RS, XI_LB, XI_RB,
@@ -400,6 +401,26 @@ bool WriteConfigSheet() {
     return ok;
 }
 
+// The game loads four characters' sprite sheets through SLOT1..4_SHEET_1/2.dat
+// (mod/loadlist_patch.lua): copy each player's character's .dat there (players
+// always have four different characters, so unused slots are still distinct).
+bool WriteSlotSheets() {
+    std::wstring base = g_dir + L"\\data\\images\\base\\";
+    std::wstring missing;
+    for (int p = 0; p < MAXP; ++p)
+        for (int n = 1; n <= 2; ++n) {
+            std::wstring src = base + kCharIds[g_char[p]] + L"_SHEET_" + std::to_wstring(n) + L".dat";
+            std::wstring dst = base + L"SLOT" + std::to_wstring(p + 1) + L"_SHEET_" + std::to_wstring(n) + L".dat";
+            if (!CopyFileW(src.c_str(), dst.c_str(), FALSE) && p < g_numPlayers && missing.find(kCharNames[g_char[p]]) == std::wstring::npos)
+                missing += std::wstring(L"\n- ") + kCharNames[g_char[p]];
+        }
+    if (missing.empty()) return true;
+    MessageBoxW(g_wnd, (L"These characters' sprites aren't installed yet:" + missing +
+                L"\n\nMake them with tools/render/make_sheet.py (and make_toad_colors.py for the extra Toads), "
+                L"or pick other characters.").c_str(), L"AB Mario", MB_ICONWARNING);
+    return false;
+}
+
 // ---------------------------------------------------------------- output keys
 bool g_down[MAXP][ACTION_COUNT] = {};   // worker thread only
 
@@ -664,6 +685,7 @@ void Play() {
     if (!WriteConfigSheet())
         MessageBoxW(g_wnd, L"Could not write data\\images\\base\\CONFIG_SHEET.dat - the game will start "
                     L"with its previous player setup.", L"AB Mario", MB_ICONWARNING);
+    if (!WriteSlotSheets()) return;
     std::wstring exe = g_dir + L"\\AngryBirds.exe";
     std::wstring cmd = L"\"" + exe + L"\"";
     STARTUPINFOW si = { sizeof(si) };

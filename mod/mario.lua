@@ -90,10 +90,13 @@ local T = {
 
 local PLAYER_NAME = "MARIO_PLAYER"   -- object names: MARIO_PLAYER1..4
 local BASE_DEF = "WoodBlock5"
--- Each character's sprites are installed side by side (<ID>_SHEET_1/2);
+-- Each character's sprites are installed side by side (<ID>_SHEET_1/2; the game
+-- loads the four players' through SLOT1..4, see loadlist_patch.lua);
 -- names: <ID>_<STATE>_<R|L>_<n>. Players use their own character's prefix (S.char).
 local FRAMES = type(MARIO_FRAMES) == "table" and MARIO_FRAMES or {}   -- from mario_frames.lua
-local CHAR_IDS = { "MARIO", "LUIGI", "YTOAD", "BTOAD" }
+local CHAR_IDS = { "MARIO", "LUIGI", "YTOAD", "BTOAD", "RTOAD", "OTOAD", "GTOAD", "PTOAD" }
+-- the recoloured Toads (tools/render/make_toad_colors.py) use Blue Toad's voice
+local VOICE = { RTOAD = "btoad", OTOAD = "btoad", GTOAD = "btoad", PTOAD = "btoad" }
 
 -- One fixed set of internal game keys per player. AB Mario.exe (tools/mario_pad)
 -- maps each player's own keyboard/controller bindings onto their set and keeps
@@ -128,7 +131,7 @@ local function setupSounds()
   soundsReady = true
   for i = 1, #CHAR_IDS do
     local id = CHAR_IDS[i]:lower()
-    for _, c in pairs(SOUND_CLIPS) do
+    for _, c in pairs(VOICE[CHAR_IDS[i]] and {} or SOUND_CLIPS) do
       local clip = c:gsub("^player_", id .. "_")
       pcall(createAudio, { fileName = "/sfx/" .. clip, extension = "wav", clipName = clip })
     end
@@ -137,7 +140,8 @@ end
 
 -- "player_jump2" -> the active player's character's clip, e.g. "luigi_jump2"
 local function sfx(name)
-  local id = (S and S.char or "MARIO"):lower()
+  local char = S and S.char or "MARIO"
+  local id = VOICE[char] or char:lower()
   if playAudio then pcall(playAudio, (name:gsub("^player_", id .. "_")), 1, false) end
 end
 
