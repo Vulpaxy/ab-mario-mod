@@ -742,7 +742,7 @@ void PlayOnline(HWND h) {
 //   mario_mod.lua         -> data\scripts_common\mario_mod.lua (the mod itself,
 //                            loaded by the game's patched gamelogic)
 // then shows the release notes and restarts the launcher.
-const wchar_t* kVersion = L"1.5.0";
+const wchar_t* kVersion = L"1.6.0";
 const wchar_t* kReleaseApi = L"https://api.github.com/repos/Vulpaxy/ab-mario-mod/releases/latest";
 
 bool HttpGet(const std::wstring& url, std::string& out, std::wstring& err) {
@@ -961,7 +961,7 @@ void CheckForUpdates(HWND h) {
 }
 
 // ---------------------------------------------------------------- UI
-enum { ID_PLAY = 900, ID_ONLINE = 904, ID_UPDATE = 905, ID_RESET = 901, ID_COUNT = 902, ID_EDIT = 903,
+enum { ID_PLAY = 900, ID_ONLINE = 904, ID_UPDATE = 905, ID_NOTES = 906, ID_RESET = 901, ID_COUNT = 902, ID_EDIT = 903,
        ID_CHAR = 910, ID_DEV = 920, ID_ROW = 1000 };   // char/dev: +player; rows: ID_ROW + a*10 + {0,1,2}
 HWND g_kbText[ACTION_COUNT], g_padText[ACTION_COUNT], g_status;
 HWND g_countBox, g_editBox, g_charBox[MAXP], g_devBox[MAXP], g_pLabel[MAXP];
@@ -1301,6 +1301,7 @@ void DrawButton(const DRAWITEMSTRUCT* d) {
     Color top, bot, edge, text;
     bool darkText = false;
     if (id == ID_PLAY)        { top = Color(255, 110, 214, 80);  bot = Color(255, 40, 150, 40);  edge = Color(255, 20, 90, 20); }
+    else if (id == ID_NOTES)  { top = Color(255, 255, 140, 120); bot = Color(255, 214, 48, 40);  edge = Color(255, 120, 16, 14); }
     else if (id == ID_UPDATE) { top = Color(255, 196, 132, 70);  bot = Color(255, 140, 86, 36);  edge = Color(255, 84, 46, 14); }
     else if (id == ID_ONLINE) { top = Color(255, 92, 170, 255);  bot = Color(255, 30, 100, 220); edge = Color(255, 16, 56, 140); }
     else if (id == ID_RESET)  { top = Color(255, 196, 132, 70);  bot = Color(255, 140, 86, 36);  edge = Color(255, 84, 46, 14); }
@@ -1335,7 +1336,7 @@ void DrawButton(const DRAWITEMSTRUCT* d) {
         }
         wchar_t label[64] = {};
         GetWindowTextW(d->hwndItem, label, 64);
-        bool big = id == ID_PLAY || id == ID_ONLINE || id == ID_RESET || id == ID_UPDATE;
+        bool big = id == ID_PLAY || id == ID_ONLINE || id == ID_RESET || id == ID_UPDATE || id == ID_NOTES;
         FontFamily ff(big ? L"Arial Black" : L"Segoe UI");
         StringFormat sf; sf.SetAlignment(StringAlignmentCenter); sf.SetLineAlignment(StringAlignmentCenter);
         RectF tr(0, off - 1, w - 1, h - 4);
@@ -1497,6 +1498,135 @@ void SettingsChanged(HWND h) {
                     L"(close it and press Play).", L"AB Mario", MB_ICONINFORMATION);
 }
 
+// ---------------------------------------------------------------- what's new
+// "What's new" lists every release on GitHub, newest first, with its notes (the
+// same text the updater shows), in a small scrolling window.
+const wchar_t* kReleasesApi = L"https://api.github.com/repos/Vulpaxy/ab-mario-mod/releases?per_page=100";
+HWND g_notesWnd = nullptr;
+
+std::wstring CrLf(const std::wstring& s) {
+    std::wstring out;
+    for (wchar_t c : s) { if (c == L'\n') out += L"\r\n"; else if (c != L'\r') out += c; }
+    return out;
+}
+
+std::wstring ReleaseHistoryText() {
+    std::string json;
+    std::wstring err;
+    if (!HttpGet(kReleasesApi, json, err))
+        return L"Couldn't load the update history: " + err + L".\r\n\r\nCheck your internet connection and try again.";
+    std::wstring text;
+    auto mine = ParseVersion(kVersion);
+    for (size_t at = 0;;) {
+        size_t end = 0;
+        std::string tag = JsonString(json, "tag_name", at, &end);
+        if (tag.empty()) break;
+        at = end;
+        // this release's fields come after its tag_name and before the next one
+        size_t next = json.find("\"tag_name\"", at);
+        auto field = [&](const char* key) {
+            size_t e = 0;
+            size_t k = json.find(std::string("\"") + key + "\"", at);
+            if (k == std::string::npos || (next != std::string::npos && k > next)) return std::string();
+            return JsonString(json, key, at, &e);
+        };
+        std::wstring wtag = Widen(tag);
+        std::wstring title = Widen(field("name"));
+        std::wstring date = Widen(field("published_at")).substr(0, 10);
+        std::wstring body = PlainNotes(Widen(field("body")));
+        // "v1.5.0 - Red, Orange..." -> show the part after the version once
+        std::wstring head = wtag;
+        if (!title.empty() && title != wtag) {
+            std::wstring t = title;
+            if (t.rfind(wtag, 0) == 0) t = t.substr(wtag.size());
+            while (!t.empty() && (t[0] == L' ' || t[0] == L'-' || t[0] == L'–' || t[0] == L':')) t.erase(0, 1);
+            if (!t.empty()) head += L"  –  " + t;
+        }
+        if (!date.empty()) head += L"   (" + date + L")";
+        auto v = ParseVersion(wtag);
+        if (v == mine) head += L"   ← you have this";
+        else if (v > mine) head += L"   ← new: press Check for updates";
+        text += head + L"\n";
+        text += std::wstring(head.size() < 60 ? head.size() : 60, L'─') + L"\n";
+        text += (body.empty() ? L"(no notes)" : body) + L"\n\n\n";
+    }
+    if (text.empty()) text = L"No releases found.";
+    return CrLf(text);
+}
+
+LRESULT CALLBACK NotesProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_CREATE: {
+        RECT rc; GetClientRect(h, &rc);
+        HWND edit = CreateWindowExW(0, L"EDIT", L"Loading...", WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+                                    14, 14, rc.right - 28, rc.bottom - 70, h, (HMENU)1, GetModuleHandleW(nullptr), nullptr);
+        SendMessageW(edit, WM_SETFONT, (WPARAM)g_font, TRUE);
+        SendMessageW(edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(8, 8));
+        HWND close = CreateWindowExW(0, L"BUTTON", L"Close", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                     rc.right - 140, rc.bottom - 48, 126, 36, h, (HMENU)(INT_PTR)ID_RESET, GetModuleHandleW(nullptr), nullptr);
+        (void)close;
+        return 0;
+    }
+    case WM_APP: {                                      // load the text after the window is up
+        HCURSOR prev = SetCursor(LoadCursor(nullptr, IDC_WAIT));
+        SetDlgItemTextW(h, 1, ReleaseHistoryText().c_str());
+        HWND edit = GetDlgItem(h, 1);
+        SendMessageW(edit, EM_SETSEL, 0, 0);                // start at the top (newest release)
+        SendMessageW(edit, EM_SCROLLCARET, 0, 0);
+        SetFocus(GetDlgItem(h, ID_RESET));
+        SetCursor(prev);
+        return 0;
+    }
+    case WM_COMMAND:
+        if (LOWORD(wp) == ID_RESET) DestroyWindow(h);
+        return 0;
+    case WM_DRAWITEM:
+        DrawButton((const DRAWITEMSTRUCT*)lp);
+        return TRUE;
+    case WM_CTLCOLORSTATIC:                              // the read-only text box
+        SetBkColor((HDC)wp, kPanel);
+        SetTextColor((HDC)wp, RGB(50, 34, 20));
+        return (LRESULT)g_panelBrush;
+    case WM_ERASEBKGND: {
+        RECT rc; GetClientRect(h, &rc);
+        HBRUSH wood = CreateSolidBrush(RGB(150, 94, 42));
+        FillRect((HDC)wp, &rc, wood);
+        DeleteObject(wood);
+        return 1;
+    }
+    case WM_DESTROY:
+        g_notesWnd = nullptr;
+        return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+void ShowReleaseHistory(HWND owner) {
+    if (g_notesWnd) { SetForegroundWindow(g_notesWnd); return; }
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSW wc = {};
+        wc.lpfnWndProc = NotesProc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        wc.hIcon = g_iconBig;
+        wc.lpszClassName = L"ABMarioNotes";
+        RegisterClassW(&wc);
+        registered = true;
+    }
+    RECT o; GetWindowRect(owner, &o);
+    RECT r = { 0, 0, 620, 520 };
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
+    AdjustWindowRect(&r, style, FALSE);
+    int w = r.right - r.left, hgt = r.bottom - r.top;
+    g_notesWnd = CreateWindowW(L"ABMarioNotes", L"AB Mario - What's new", style,
+                               o.left + ((o.right - o.left) - w) / 2, o.top + 60, w, hgt, owner, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (g_iconSmall) SendMessageW(g_notesWnd, WM_SETICON, ICON_SMALL, (LPARAM)g_iconSmall);
+    ShowWindow(g_notesWnd, SW_SHOW);
+    UpdateWindow(g_notesWnd);
+    PostMessageW(g_notesWnd, WM_APP, 0, 0);
+}
+
 LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE: {
@@ -1512,6 +1642,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return MakeCtl(h, L"BUTTON", t, BS_OWNERDRAW | WS_TABSTOP, OX + x, OY + y, w, hgt, id);
         };
         heading(L"Players", 16, 18, 80);
+        btn(L"What's new", 446, 10, 130, 32, ID_NOTES);
         btn(L"Check for updates", 586, 10, 180, 32, ID_UPDATE);
         g_countBox = MakeCombo(h, OX + 110, OY + 14, 120, ID_COUNT, counts, 4);
         SendMessageW(g_countBox, CB_SETCURSEL, g_numPlayers - 1, 0);
@@ -1551,6 +1682,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         int id = LOWORD(wp), note = HIWORD(wp);
         if (id == ID_PLAY) { Play(); Refresh(); }
         else if (id == ID_UPDATE) { CheckForUpdates(h); }
+        else if (id == ID_NOTES) { ShowReleaseHistory(h); }
         else if (id == ID_ONLINE) { PlayOnline(h); Refresh(); }
         else if (id == ID_COUNT && note == CBN_SELCHANGE) {
             g_numPlayers = (int)SendMessageW(g_countBox, CB_GETCURSEL, 0, 0) + 1;

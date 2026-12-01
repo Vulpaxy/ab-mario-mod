@@ -34,7 +34,8 @@ sprites, animations, voices and sound effects) is generated on your machine from
   the game's red bird, the chosen characters, and its own icon (all made from
   your games by the tools, never shipped). For the desktop, point a shortcut's
   icon at `data/images/base/LAUNCHER_ICON.ico`. **Check for updates**
-  installs the latest release of the launcher and the mod (never the game).
+  installs the latest release of the launcher and the mod (never the game);
+  **What's new** lists every release and what it added.
 - **Controllers:** Xbox (XInput) and DirectInput pads (Switch Pro, DualShock,
   DualSense, generic USB) at the same time.
 
