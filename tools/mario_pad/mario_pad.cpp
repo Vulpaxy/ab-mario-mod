@@ -50,10 +50,13 @@ const WORD kGameVk[MAXP][ACTION_COUNT] = {
 };
 
 // ---------------------------------------------------------------- characters
-const wchar_t* kCharIds[] = { L"MARIO", L"LUIGI", L"YTOAD", L"BTOAD", L"RTOAD", L"OTOAD", L"GTOAD", L"PTOAD" };
-const wchar_t* kCharNames[] = { L"Mario", L"Luigi", L"Yellow Toad", L"Blue Toad",
-                                L"Red Toad", L"Orange Toad", L"Green Toad", L"Purple Toad" };
-const int CHAR_COUNT = 8;
+// list order: the brothers, their recolours, then the Toads in rainbow order
+const wchar_t* kCharIds[] = { L"MARIO", L"LUIGI", L"YMARIO", L"PLUIGI",
+                              L"RTOAD", L"OTOAD", L"YTOAD", L"GTOAD", L"BTOAD", L"PTOAD" };
+const wchar_t* kCharNames[] = { L"Mario", L"Luigi", L"Yellow Mario", L"Purple Luigi",
+                                L"Red Toad", L"Orange Toad", L"Yellow Toad", L"Green Toad", L"Blue Toad", L"Purple Toad" };
+const int CHAR_COUNT = 10;
+const wchar_t* kDefaultChars[] = { L"MARIO", L"LUIGI", L"YTOAD", L"BTOAD" };   // players 1-4 on a fresh install
 
 // ---------------------------------------------------------------- pad inputs
 enum { XI_DUP, XI_DDOWN, XI_DLEFT, XI_DRIGHT, XI_START, XI_BACK, XI_LS, XI_RS, XI_LB, XI_RB,
@@ -114,7 +117,7 @@ Bindings g_bind[MAXP];
 PlayerDev g_dev[MAXP];
 std::vector<Pad> g_pads;       // last poll (worker writes, UI reads)
 std::atomic<int> g_numPlayers{ 1 };
-int g_char[MAXP] = { 0, 1, 2, 3 };
+int g_char[MAXP] = { 0, 1, 6, 8 };   // = kDefaultChars
 std::atomic<int> g_edit{ 0 };
 std::atomic<bool> g_kbHeld[256];
 enum Capture { CAP_NONE, CAP_KEY, CAP_PAD };
@@ -314,7 +317,7 @@ void LoadSettings() {
             }
         g_bind[p] = b;
         std::wstring ps = L"player" + std::to_wstring(p + 1);
-        std::wstring c = IniGet(ps.c_str(), L"char", kCharIds[p]);
+        std::wstring c = IniGet(ps.c_str(), L"char", kDefaultChars[p]);
         for (int i = 0; i < CHAR_COUNT; ++i) if (c == kCharIds[i]) g_char[p] = i;
         // device: saved controller id + keyboard flag; else player N gets the Nth controller
         PlayerDev d;
@@ -416,7 +419,7 @@ bool WriteSlotSheets() {
         }
     if (missing.empty()) return true;
     MessageBoxW(g_wnd, (L"These characters' sprites aren't installed yet:" + missing +
-                L"\n\nMake them with tools/render/make_sheet.py (and make_toad_colors.py for the extra Toads), "
+                L"\n\nMake them with tools/render/make_sheet.py (and make_recolors.py for the recoloured characters), "
                 L"or pick other characters.").c_str(), L"AB Mario", MB_ICONWARNING);
     return false;
 }
@@ -742,7 +745,7 @@ void PlayOnline(HWND h) {
 //   mario_mod.lua         -> data\scripts_common\mario_mod.lua (the mod itself,
 //                            loaded by the game's patched gamelogic)
 // then shows the release notes and restarts the launcher.
-const wchar_t* kVersion = L"1.8.0";
+const wchar_t* kVersion = L"1.9.0";
 const wchar_t* kReleaseApi = L"https://api.github.com/repos/Vulpaxy/ab-mario-mod/releases/latest";
 
 bool HttpGet(const std::wstring& url, std::string& out, std::wstring& err) {

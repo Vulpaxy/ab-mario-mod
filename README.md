@@ -5,7 +5,8 @@
 </p>
 
 Play **New Super Mario Bros. Wii**-style platforming inside **Angry Birds (PC)**
-levels — as Mario, Luigi or one of six Toads, with up to 4 players.
+levels — as Mario, Luigi, Yellow Mario, Purple Luigi or one of six Toads, with up
+to 4 players.
 
 Run, sprint, triple-jump, spin-jump, twirl, wall-jump, ground-pound, crouch, stomp
 pigs, bump blocks from below, pick up and throw birds like Koopa shells, and fly
@@ -15,10 +16,17 @@ with the propeller suit — through the pig towers, with the original physics.
 sprites, animations, voices and sound effects) is generated on your machine from
 *your own* copies of both games by the tools in this repo.
 
+## Characters
+
+<p align="center">
+  <img src="docs/characters.png" alt="Mario, Luigi, Yellow Mario, Purple Luigi, and Red, Orange, Yellow, Green, Blue and Purple Toad" width="100%">
+</p>
+
 ## Features
 
-- **Characters:** Mario, Luigi, Yellow Toad, Blue Toad, plus Red, Orange, Green
-  and Purple Toad (recoloured Blue Toad) — rendered from the NSMBW
+- **Characters:** Mario, Luigi, Yellow Mario, Purple Luigi, and Red, Orange,
+  Yellow, Green, Blue and Purple Toad (the recolours are made from Mario, Luigi
+  and Blue Toad) — rendered from the NSMBW
   models and animations (including propeller-suit versions), with each
   character's own voice lines.
 - **Movement:** NSMBW's real walk/run/dash speeds and accelerations (read from the
@@ -107,7 +115,7 @@ CXX="/path/to/llvm-mingw/bin/x86_64-w64-mingw32-clang++"
 5. **Render the character sprite sheets and sounds** into the game copy:
    ```sh
    python -I tools/render/make_sheet.py nsmbw nsmbw/P_rcha/g3d/model.brres "$GAME/data/images/base" mod/mario_frames.lua
-   python -I tools/render/make_toad_colors.py "$GAME/data/images/base"
+   python -I tools/render/make_recolors.py "$GAME/data/images/base"
    python -I tools/sound/make_sounds.py nsmbw_disc/DATA/files/Sound/wii_mj2d_sound.brsar "$GAME/data/audio/sfx"
    python -I tools/write_config.py "$GAME/data/images/base"
    # launcher title art (logo letters) and icon, from both games

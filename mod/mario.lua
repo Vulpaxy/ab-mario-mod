@@ -98,9 +98,10 @@ local BASE_DEF = "WoodBlock5"
 -- loads the four players' through SLOT1..4, see loadlist_patch.lua);
 -- names: <ID>_<STATE>_<R|L>_<n>. Players use their own character's prefix (S.char).
 local FRAMES = type(MARIO_FRAMES) == "table" and MARIO_FRAMES or {}   -- from mario_frames.lua
-local CHAR_IDS = { "MARIO", "LUIGI", "YTOAD", "BTOAD", "RTOAD", "OTOAD", "GTOAD", "PTOAD" }
--- the recoloured Toads (tools/render/make_toad_colors.py) use Blue Toad's voice
-local VOICE = { RTOAD = "btoad", OTOAD = "btoad", GTOAD = "btoad", PTOAD = "btoad" }
+local CHAR_IDS = { "MARIO", "LUIGI", "YMARIO", "PLUIGI", "RTOAD", "OTOAD", "YTOAD", "GTOAD", "BTOAD", "PTOAD" }
+-- recoloured characters (tools/render/make_recolors.py) use their original's voice
+local VOICE = { YMARIO = "mario", PLUIGI = "luigi",
+                RTOAD = "btoad", OTOAD = "btoad", GTOAD = "btoad", PTOAD = "btoad" }
 
 -- One fixed set of internal game keys per player. AB Mario.exe (tools/mario_pad)
 -- maps each player's own keyboard/controller bindings onto their set and keeps
