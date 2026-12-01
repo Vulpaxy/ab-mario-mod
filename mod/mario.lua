@@ -462,7 +462,10 @@ local function hurt(o, amount)
   elseif o.name then
     pendingDeaths[o.name] = o
   end
-  if o.levelGoal then log(("hit %s: %g -> %g"):format(tostring(o.name), before, num(o.strength))) end
+  if o.levelGoal then
+    log(("hit %s: %g -> %g"):format(tostring(o.name), before, num(o.strength)))
+    stepsSinceSave = 30                                 -- save the log on the next step
+  end
 end
 
 local function flushDeaths()
@@ -512,8 +515,14 @@ local function onMarioCollision(other)
   -- A short cooldown keeps one landing from counting twice.
   local pr = (okd and type(odef) == "table" and type(odef.radius) == "number") and odef.radius or 1.5
   local onTop = num(other.y) > num(m.y) + box.h / 2 - 0.2 and math.abs(dx) < box.w / 2 + pr
-  if other.levelGoal and onTop and S.lastVy > -2 and (S.stompCD or 0) <= 0 and inflictDamage then
+  -- each pig is immune for a moment after a stomp: the bounce only starts on
+  -- the next step, and a slow lift-off (slopes, a shifting pig) must not count
+  -- as a second stomp
+  S.pigCD = S.pigCD or {}
+  if other.levelGoal and onTop and S.lastVy > -2 and (S.stompCD or 0) <= 0
+     and (S.pigCD[other.name] or 0) <= 0 and inflictDamage then
     S.stompCD = 0.12
+    S.pigCD[other.name] = 0.5
     -- dies through the normal path once its strength runs out (tougher pigs
     -- take more hits and show their bruised sprites meanwhile)
     local pounding = S.pound == "fall" or S.prop == "drill"
@@ -1018,6 +1027,7 @@ local function step(dt)
   if type(dt) ~= "number" or dt <= 0 or dt > 0.1 then dt = 1 / 30 end
   setupSounds()
   S.stompCD = (S.stompCD or 0) - dt
+  if S.pigCD then for k, v in pairs(S.pigCD) do S.pigCD[k] = (v > dt) and (v - dt) or nil end end
 
   local w = objects and objects.world
   if type(w) ~= "table" then return end
