@@ -561,17 +561,28 @@ end
 local MARIO_CATEGORY, BIRD_MASK = 0x8000, 0x7FFF
 local birdsDone, birdsLevel, birdScan = {}, nil, 0
 
+-- Birds keep their filter only until the engine rebuilds their body (switching
+-- physics on to carry them, abilities, clones from Jay's split), so the mask is
+-- re-applied to every bird each scan, and at once after those events (maskBird).
+function maskBird(name)
+  if name and setFilterMask then pcall(setFilterMask, name, BIRD_MASK) end
+end
+
 local function ignoreBirds(w)
   if birdsLevel ~= levelName then birdsDone, birdsLevel = {}, levelName end
   birdScan = birdScan - 1
   if birdScan > 0 then return end
-  birdScan = 10                                          -- every 10 steps (~1/3 s)
+  birdScan = 5                                           -- every 5 steps (~1/6 s)
   for name, b in pairs(w) do
-    if not birdsDone[name] and type(b) == "table" and name ~= S.key then
-      local ok, def = pcall(getObjectDefinition, name)
-      birdsDone[name] = true
-      if ok and type(def) == "table" and isBirdDef(def) and setFilterMask then
-        pcall(setFilterMask, name, BIRD_MASK)
+    if type(b) == "table" and name ~= S.key then
+      local isBird = birdsDone[name]                     -- cached: is this object a bird?
+      if isBird == nil then
+        local ok, def = pcall(getObjectDefinition, name)
+        isBird = ok and type(def) == "table" and isBirdDef(def) or false
+        birdsDone[name] = isBird
+      end
+      if isBird then
+        maskBird(name)
         logOnce("birdmask", "birds set to pass through Mario (first: " .. tostring(name) .. ")")
       end
     end
@@ -684,6 +695,8 @@ end
 local abilityQueue = {}
 local ABILITY_WAIT = { GRENADE = 1.0 }        -- seconds; default: next step
 local ABILITY_ON_HIT = { BOMB = true }
+-- the Mighty Eagle (and the sardine that summons it) aren't throwable birds
+local NO_ABILITY = { MIGHTY_EAGLE = true, SUMMON_MIGHTY_EAGLE = true }
 
 local function queueAbility(w, name)
   local b = w[name]
@@ -691,8 +704,8 @@ local function queueAbility(w, name)
   if type(b) ~= "table" or not okd or type(def) ~= "table" then return end
   if def.damageFactors and not b.damageFactors then b.damageFactors = def.damageFactors end
   if def.materialName and not b.materialName then b.materialName = def.materialName end
-  local spec = def.specialty
-  if not spec or b.specialtyTriggered then return end   -- red / Terence, or already used
+  local spec = def.specialty or (def.onTriggerSpecialty and "CUSTOM")
+  if not spec or NO_ABILITY[spec] or b.specialtyTriggered then return end   -- none, eagle, or already used
   abilityQueue[#abilityQueue + 1] = { name = name, spec = spec,
                                       t = ABILITY_WAIT[spec] or 0.05, onHit = ABILITY_ON_HIT[spec] }
   log("queued " .. tostring(spec) .. " for " .. name)
@@ -706,6 +719,8 @@ local function fireAbility(b, spec)
   local fb, cam, ob, bs, bsa = flyingBird, cameraTargetObject, otherBirds, birdSpecialty, birdSpecialtyAvailable
   local ok, err = pcall(triggerSpecialty, b)
   flyingBird, cameraTargetObject, otherBirds, birdSpecialty, birdSpecialtyAvailable = fb, cam, ob, bs, bsa
+  maskBird(b.name)
+  birdScan = 0                                   -- mask new birds (Jay's split) on the next step
   log((ok and "ability " or "ability failed ") .. tostring(spec) .. " " .. tostring(b.name) .. (ok and "" or (": " .. tostring(err))))
 end
 
@@ -766,6 +781,7 @@ function carry(w, o, run, nvx, nvy, dt)
       -- waiting birds (the game animates their hops), replaceBird sets 1 for the
       -- one loaded into the slingshot. Turn it on so the bird can be carried/thrown.
       if setObjectParameter then pcall(setObjectParameter, S.carry, 2, 1) end
+      maskBird(S.carry)
       log("picked up " .. S.carry)
     end
   end
@@ -789,6 +805,7 @@ function carry(w, o, run, nvx, nvy, dt)
     pcall(applyImpulse, S.carry, m * vx, m * vy, num(b.x), num(b.y))
     -- treat it like a launched bird (it deals damage and counts as used)
     b.shot, b.hasCollided = true, false
+    maskBird(S.carry)
     queueAbility(w, S.carry)
     S.thrown, S.thrownT = S.carry, 0.2
     log("threw " .. S.carry)
