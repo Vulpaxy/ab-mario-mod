@@ -5,6 +5,8 @@ Usage: python -I make_recolors.py <game data/images/base>
   RTOAD OTOAD GTOAD PTOAD   red, orange, green, purple Toad   (from BTOAD)
   YMARIO                    Yellow Mario: yellow cap/shirt, purple overalls (from MARIO)
   PLUIGI                    Purple Luigi: purple cap/shirt, dark overalls  (from LUIGI)
+  RWARIO GWALUIGI           Red Wario / Green Waluigi, coloured like Mario / Luigi (from
+                            WARIO / WALUIGI - KTH's optional mod; skipped if not installed)
 
 Each is written like the source: <ID>_SHEET_<n>.png (premultiplied alpha, like the
 game's own) and .dat with the sprites renamed <SRC>_* -> <ID>_*. Only the listed
@@ -26,6 +28,14 @@ BLUE_TOAD = ((185, 265), 0.25)     # Blue Toad's cap spots and vest
 RED = ((335, 12), 0.40)            # Mario's cap and shirt (skin/hair are hue 14-30)
 GREEN = ((80, 160), 0.35)          # Luigi's cap and shirt
 OVERALLS = ((214, 250), 0.35)      # the brothers' blue overalls (their eyes are ~204)
+# KTH's Wario / Waluigi (optional mod, see README "Bonus characters")
+WARIO_YELLOW = ((41, 72), 0.85)    # cap, shirt, propeller suit (skin ~15-30, sat ~0.5)
+WARIO_PURPLE = ((300, 330), 0.70)  # overalls (his pink nose is ~339, sat ~0.55)
+WARIO_GREEN = ((90, 160), 0.60)    # shoes
+W_EMBLEM = ((200, 290), 0.20)      # the blue W
+WALUIGI_PURPLE = ((250, 296), 0.85)  # cap, shirt, propeller suit
+WALUIGI_SHOES = ((12, 34), 0.92)   # orange shoes (his skin is the same hue, sat 0.5-0.77)
+GAMMA_EMBLEM = ((38, 72), 0.20)    # the yellow symbol on his cap
 
 def EMBLEM(band):
     """That colour, but only inside a white circle (the M/L on the cap)."""
@@ -49,7 +59,13 @@ RECOLORS = {
     # the cap letter (EMBLEM: the colour inside the white circle) gets its own colour
     "YMARIO": ("MARIO", [(EMBLEM(RED), (222, 0.90, 1.10)), (RED, (52, 0.95, 1.55)), (NOT_IN_WHITE(OVERALLS), (282, 0.85, 0.95))]),
     "PLUIGI": ("LUIGI", [(EMBLEM(GREEN), (52, 0.95, 1.55)), (GREEN, (278, 0.90, 0.85)), (NOT_IN_WHITE(OVERALLS), (240, 0.75, 0.45))]),
+    # Mario- and Luigi-coloured versions of KTH's Wario and Waluigi
+    "RWARIO": ("WARIO", [(EMBLEM(W_EMBLEM), (0, 0.95, 1.0)), (WARIO_YELLOW, (0, 0.95, 0.8)),
+                         (WARIO_PURPLE, (224, 0.95, 1.05)), (WARIO_GREEN, (24, 0.65, 1.1))]),
+    "GWALUIGI": ("WALUIGI", [(EMBLEM(GAMMA_EMBLEM), (118, 0.9, 0.7)), (WALUIGI_PURPLE, (118, 0.9, 0.85)),
+                             (WALUIGI_SHOES, (24, 0.65, 0.6))]),
 }
+OPTIONAL = {"RWARIO", "GWALUIGI"}   # only when the source mod's characters are installed
 
 
 def rgb_to_hsv(rgb):
@@ -140,6 +156,9 @@ def main():
         for n in (1, 2):
             src = os.path.join(d, f"{src_id}_SHEET_{n}")
             if not os.path.exists(src + ".dat"):
+                if cid in OPTIONAL:
+                    print(f"skipped {cid}: {src_id} isn't installed (optional mod)")
+                    break
                 sys.exit(src + ".dat missing - run make_sheet.py first")
             _tex, sprites, _ = read_dat(src + ".dat")
             sheet = f"{cid}_SHEET_{n}"

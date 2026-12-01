@@ -22,7 +22,9 @@ from synth import render_sound   # noqa: E402
 RATE = 44100
 
 # character id -> NSMBW voice code (SE_VOC_<code>_*). KO/KO2 = Yellow/Blue Toad.
-VOICES = {"MARIO": "MA", "LUIGI": "LU", "YTOAD": "KO", "BTOAD": "KO2"}
+# PLAIN = the same sound effects without any voice (plain_*.wav), for characters
+# that have no voice of their own (the optional Wario/Waluigi).
+VOICES = {"MARIO": "MA", "LUIGI": "LU", "YTOAD": "KO", "BTOAD": "KO2", "PLAIN": None}
 
 # clip -> NSMBW sounds mixed together. "voice:" = recorded wave; {V} = voice code.
 CLIPS = {
@@ -86,7 +88,8 @@ def main():
         out = root
         os.makedirs(out, exist_ok=True)
         for clip, specs in CLIPS.items():
-            parts = [part(bs, s.replace("{V}", VOICES[cid]), cache) for s in specs]
+            specs = [s for s in specs if VOICES[cid] or "{V}" not in s]   # PLAIN: no voice
+            parts = [part(bs, s.replace("{V}", VOICES[cid] or ""), cache) for s in specs]
             mix = np.zeros(max(len(p) for p in parts), np.float32)
             for p in parts:
                 mix[:len(p)] += p

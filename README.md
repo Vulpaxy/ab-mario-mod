@@ -131,6 +131,41 @@ CXX="/path/to/llvm-mingw/bin/x86_64-w64-mingw32-clang++"
 
 7. Start **`AB Mario.exe`** in `$GAME`, choose players/characters/controls, press **Play**.
 
+## Bonus characters: Wario and Waluigi (optional)
+
+Four more characters come from a separate fan mod for NSMBW:
+**[Wario & Waluigi over Yellow/Blue Toad](https://gamebanana.com/mods/250282)**
+by **KTH** (with help from LJSTAR and Insidious_NX). Its Wario and Waluigi
+models are ported from Nintendo / Square Enix games.
+
+- **Wario** and **Waluigi**: as in the mod.
+- **Red Wario** and **Green Waluigi**: recoloured to look like Mario and Luigi.
+
+They have no voice (the mod has none), so they use the plain sound effects
+without voice clips. The mod isn't included here - its license (CC BY-NC-ND)
+asks that it's downloaded from its own page - so get it from GameBanana, and
+nothing you make from it gets shared.
+
+1. Start `AB Mario.exe` once: it makes a **`Wario and Waluigi`** folder next
+   to itself (in your game copy) with a `README.txt` in it.
+2. Download `kth_w_and_w_for_nsmbw_over_toads.zip` from the
+   [mod's page](https://gamebanana.com/mods/250282), unzip it, and put
+   everything from it in that `Wario and Waluigi` folder (`Kinopio.arc` must
+   end up in there). The game's own Toads aren't touched.
+3. Render them (the tool reads `Kinopio.arc` from that folder), make the
+   recoloured pair, and the plain (voiceless) sounds:
+   ```sh
+   python -I tools/render/make_sheet.py nsmbw nsmbw/P_rcha/g3d/model.brres "$GAME/data/images/base" mod/mario_frames.lua WARIO WALUIGI
+   python -I tools/render/make_recolors.py "$GAME/data/images/base"
+   python -I tools/sound/make_sounds.py nsmbw_disc/DATA/files/Sound/wii_mj2d_sound.brsar "$GAME/data/audio/sfx"
+   ```
+4. Restart the launcher: the four characters appear at the end of the list.
+   (Without these files they simply aren't listed.)
+
+Only the zip's `Kinopio.arc` is used; its other files (`K_rcha.arc`,
+`P_rcha.arc`, cutscene models, middle flag) are for NSMBW itself and can stay
+in the folder.
+
 ## Updating
 
 Press **Check for updates** in the launcher. If a newer release exists, it

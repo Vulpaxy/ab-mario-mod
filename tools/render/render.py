@@ -53,6 +53,12 @@ CHARACTERS = {
     "BTOAD":  ("Kinopio", "KB_model", "KH_model", {}),
     "YTOAD":  ("Kinopio", "KB_model", "KH_model", {"player_body.0": "player_body.3",
                                                    "player_head.0": "player_head.3"}),
+    # optional: KTH's "Wario & Waluigi over Yellow/Blue Toad" mod (GameBanana 250282).
+    # make_sheet.py unpacks its Kinopio.arc (from <game>/Wario and Waluigi) as
+    # <extract>/KinopioKTH - Wario in Yellow Toad's slot, Waluigi in Blue Toad's
+    "WARIO":   ("KinopioKTH", "KB_model", "KH_model", {"player_body.0": "player_body.3",
+                                                      "player_head.0": "player_head.3"}),
+    "WALUIGI": ("KinopioKTH", "KB_model", "KH_model", {}),
 }
 
 
@@ -63,6 +69,9 @@ PROPELLER = {
     "BTOAD":  ("Kinopio", "PLKB_model", "PLKH_model", {}),
     "YTOAD":  ("Kinopio", "PLKB_model", "PLKH_model", {"player_plbody.0": "player_plbody.1",
                                                        "player_plhead.0": "player_plhead.1"}),
+    "WARIO":   ("KinopioKTH", "PLKB_model", "PLKH_model", {"player_plbody.0": "player_plbody.1",
+                                                          "player_plhead.0": "player_plhead.1"}),
+    "WALUIGI": ("KinopioKTH", "PLKB_model", "PLKH_model", {}),
 }
 
 
@@ -78,6 +87,19 @@ class Mario:
         for name, off in f["Textures(NW4R)"].items():
             self.textures[name] = read_tex0(r, off)[1].astype(np.float32) / 255
         self.meshes = [self._mesh(self.body), self._mesh(self.head)]
+        self._fix_flat_vertex_colors()
+
+    def _fix_flat_vertex_colors(self):
+        """Nintendo's models bake soft shading into their vertex colours (about
+        0.2-1.0). A mesh with one flat colour everywhere (KTH's Wario/Waluigi:
+        0.5, 0.39 on the propeller hood, 0 on Wario's hood face) carries no
+        shading - multiplying by it only darkens - so render it at the original
+        characters' typical brightness instead."""
+        for meshes in self.meshes:
+            for m in meshes:
+                c = m["clr"]
+                if c is not None and np.ptp(c[..., :3]) < 0.02 and c[..., :3].max() < 0.85:
+                    m["clr"] = np.broadcast_to(np.array([0.9, 0.9, 0.9, 1.0]), c.shape).copy()
 
     @classmethod
     def character(cls, extract_dir, char_id, propeller=False):

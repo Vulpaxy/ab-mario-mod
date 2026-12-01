@@ -51,11 +51,16 @@ const WORD kGameVk[MAXP][ACTION_COUNT] = {
 
 // ---------------------------------------------------------------- characters
 // list order: the brothers, their recolours, then the Toads in rainbow order
+// (the last four come from an optional fan mod - README "Bonus characters" -
+// and are listed only when their sprites are installed)
 const wchar_t* kCharIds[] = { L"MARIO", L"LUIGI", L"YMARIO", L"PLUIGI",
-                              L"RTOAD", L"OTOAD", L"YTOAD", L"GTOAD", L"BTOAD", L"PTOAD" };
+                              L"RTOAD", L"OTOAD", L"YTOAD", L"GTOAD", L"BTOAD", L"PTOAD",
+                              L"WARIO", L"WALUIGI", L"RWARIO", L"GWALUIGI" };
 const wchar_t* kCharNames[] = { L"Mario", L"Luigi", L"Yellow Mario", L"Purple Luigi",
-                                L"Red Toad", L"Orange Toad", L"Yellow Toad", L"Green Toad", L"Blue Toad", L"Purple Toad" };
-const int CHAR_COUNT = 10;
+                                L"Red Toad", L"Orange Toad", L"Yellow Toad", L"Green Toad", L"Blue Toad", L"Purple Toad",
+                                L"Wario", L"Waluigi", L"Red Wario", L"Green Waluigi" };
+const int CHAR_COUNT = 14;
+const int OPTIONAL_FROM = 10;
 const wchar_t* kDefaultChars[] = { L"MARIO", L"LUIGI", L"YTOAD", L"BTOAD" };   // players 1-4 on a fresh install
 
 // ---------------------------------------------------------------- pad inputs
@@ -301,6 +306,13 @@ std::wstring IniGet(const wchar_t* sec, const wchar_t* key, const wchar_t* def) 
     return buf;
 }
 
+// the optional characters only count once their sprite sheets are installed
+bool CharAvailable(int c) {
+    if (c < OPTIONAL_FROM) return true;
+    std::wstring dat = g_dir + L"\\data\\images\\base\\" + kCharIds[c] + L"_SHEET_1.dat";
+    return GetFileAttributesW(dat.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
 void LoadSettings() {
     bool legacy = IniGet(L"p1_keyboard", L"jump", L"?") == L"?" && IniGet(L"keyboard", L"jump", L"?") != L"?";
     std::vector<Pad> pads;
@@ -319,6 +331,8 @@ void LoadSettings() {
         std::wstring ps = L"player" + std::to_wstring(p + 1);
         std::wstring c = IniGet(ps.c_str(), L"char", kDefaultChars[p]);
         for (int i = 0; i < CHAR_COUNT; ++i) if (c == kCharIds[i]) g_char[p] = i;
+        if (!CharAvailable(g_char[p]))                  // its optional mod isn't installed (any more)
+            for (int i = 0; i < CHAR_COUNT; ++i) if (std::wstring(kDefaultChars[p]) == kCharIds[i]) g_char[p] = i;
         // device: saved controller id + keyboard flag; else player N gets the Nth controller
         PlayerDev d;
         std::wstring pad = IniGet(ps.c_str(), L"pad", L"?");
@@ -342,7 +356,7 @@ void LoadSettings() {
         for (int q = 0; q < p; ++q)
             if (g_char[p] == g_char[q]) {
                 for (int c = 0; c < CHAR_COUNT; ++c) {
-                    bool used = false;
+                    bool used = !CharAvailable(c);
                     for (int r = 0; r < p; ++r) used |= g_char[r] == c;
                     if (!used) { g_char[p] = c; break; }
                 }
@@ -745,7 +759,7 @@ void PlayOnline(HWND h) {
 //   mario_mod.lua         -> data\scripts_common\mario_mod.lua (the mod itself,
 //                            loaded by the game's patched gamelogic)
 // then shows the release notes and restarts the launcher.
-const wchar_t* kVersion = L"1.9.0";
+const wchar_t* kVersion = L"1.10.0";
 const wchar_t* kReleaseApi = L"https://api.github.com/repos/Vulpaxy/ab-mario-mod/releases/latest";
 
 bool HttpGet(const std::wstring& url, std::string& out, std::wstring& err) {
@@ -869,6 +883,46 @@ std::wstring SelfPath() {
 // After an update the previous launcher may still be closing for a moment, so
 // keep trying to delete its renamed file for a few seconds in the background.
 std::wstring g_oldLauncher;
+
+// ---------------------------------------------------------------- bonus folder
+// The optional Wario & Waluigi come from a fan mod that can't be shipped here.
+// Next to the launcher there's a "Wario and Waluigi" folder (made if missing)
+// whose README says where to get the mod and to unzip it into that folder;
+// tools/render/make_sheet.py reads the mod's Kinopio.arc from there.
+const wchar_t* kBonusFolder = L"Wario and Waluigi";
+const char* kBonusReadme =
+    "Wario & Waluigi - optional bonus characters for AB Mario\r\n"
+    "=======================================================\r\n"
+    "\r\n"
+    "This folder is empty on purpose. Wario and Waluigi come from a separate fan mod\r\n"
+    "for New Super Mario Bros. Wii, which isn't included with AB Mario:\r\n"
+    "\r\n"
+    "  \"Wario & Waluigi over Yellow/Blue Toad\" by KTH\r\n"
+    "  (with help from LJSTAR and Insidious_NX)\r\n"
+    "  https://gamebanana.com/mods/250282\r\n"
+    "\r\n"
+    "1. Download kth_w_and_w_for_nsmbw_over_toads.zip from that page.\r\n"
+    "2. Unzip it and put everything from it in THIS folder\r\n"
+    "   (Kinopio.arc must end up in here; the other files can come along).\r\n"
+    "3. Run the \"Bonus characters\" step from the AB Mario Mod README. It reads\r\n"
+    "   the mod from this folder and makes Wario, Waluigi, Red Wario (coloured\r\n"
+    "   like Mario) and Green Waluigi (coloured like Luigi).\r\n"
+    "4. Restart AB Mario.exe - the four appear at the end of the character list.\r\n"
+    "\r\n"
+    "The mod belongs to its authors (license: CC BY-NC-ND 4.0). Please download it\r\n"
+    "from its GameBanana page and don't re-upload it or what's made from it.\r\n";
+
+void EnsureBonusFolder() {
+    std::wstring dir = g_dir + L"\\" + kBonusFolder;
+    CreateDirectoryW(dir.c_str(), nullptr);                 // fine if it already exists
+    std::wstring readme = dir + L"\\README.txt";
+    if (GetFileAttributesW(readme.c_str()) != INVALID_FILE_ATTRIBUTES) return;
+    HANDLE f = CreateFileW(readme.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD w = 0;
+    WriteFile(f, kBonusReadme, (DWORD)strlen(kBonusReadme), &w, nullptr);
+    CloseHandle(f);
+}
 
 void CleanupOldLauncher() {
     std::wstring self = SelfPath();
@@ -1415,13 +1469,21 @@ void FillDeviceBox(int p) {
     SendMessageW(g_devBox[p], CB_SETCURSEL, sel, 0);
 }
 
+// the characters the boxes list (optional ones only when installed), in order
+std::vector<int> g_charList;
+
+int CharListIndex(int c) {
+    for (size_t i = 0; i < g_charList.size(); ++i) if (g_charList[i] == c) return (int)i;
+    return 0;
+}
+
 void RefreshPlayers() {
     int n = g_numPlayers;
     if (g_wnd) InvalidateRect(g_wnd, nullptr, FALSE);
     for (int p = 0; p < MAXP; ++p) {
         bool on = p < n;
         EnableWindow(g_charBox[p], on); EnableWindow(g_devBox[p], on); EnableWindow(g_pLabel[p], on);
-        SendMessageW(g_charBox[p], CB_SETCURSEL, g_char[p], 0);
+        SendMessageW(g_charBox[p], CB_SETCURSEL, CharListIndex(g_char[p]), 0);
         FillDeviceBox(p);
     }
     SendMessageW(g_editBox, CB_RESETCONTENT, 0, 0);
@@ -1654,7 +1716,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         for (int p = 0; p < MAXP; ++p) {
             int y = 66 + p * 32;
             g_pLabel[p] = MakeCtl(h, L"STATIC", (L"Player " + std::to_wstring(p + 1)).c_str(), 0, OX + 16, OY + y + 4, 90, 20, 0);
-            g_charBox[p] = MakeCombo(h, OX + 110, OY + y, 170, ID_CHAR + p, kCharNames, CHAR_COUNT);
+            g_charBox[p] = MakeCombo(h, OX + 110, OY + y, 170, ID_CHAR + p, nullptr, 0);
+            for (int c : g_charList) SendMessageW(g_charBox[p], CB_ADDSTRING, 0, (LPARAM)kCharNames[c]);
             g_devBox[p] = MakeCombo(h, OX + 300, OY + y, 466, ID_DEV + p, nullptr, 0);
         }
         heading(L"Controls for", 16, 204, 92);
@@ -1695,8 +1758,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             g_capture = CAP_NONE;
             Refresh();
         } else if (id >= ID_CHAR && id < ID_CHAR + MAXP && note == CBN_SELCHANGE) {
-            int p = id - ID_CHAR, c = (int)SendMessageW(g_charBox[p], CB_GETCURSEL, 0, 0);
-            if (c >= 0) { SetCharacter(p, c); SettingsChanged(h); }
+            int p = id - ID_CHAR, i = (int)SendMessageW(g_charBox[p], CB_GETCURSEL, 0, 0);
+            if (i >= 0 && i < (int)g_charList.size()) { SetCharacter(p, g_charList[i]); SettingsChanged(h); }
         } else if (id >= ID_DEV && id < ID_DEV + MAXP && note == CBN_SELCHANGE) {
             int p = id - ID_DEV, i = (int)SendMessageW(g_devBox[p], CB_GETCURSEL, 0, 0);
             if (i >= 0 && i < (int)g_devOptions[p].size()) {
@@ -1793,6 +1856,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     InitializeCriticalSection(&g_lock);
     g_dir = ExeDir();
     CleanupOldLauncher();
+    EnsureBonusFolder();
     g_ini = g_dir + L"\\mario_controls.ini";
     LoadXInput();
     LoadSettings();
@@ -1809,6 +1873,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     ULONG_PTR gdiplusToken = 0;
     GdiplusStartup(&gdiplusToken, &gsi, nullptr);
     for (int c = 0; c < CHAR_COUNT; ++c) g_charImg[c] = LoadIdleFrame(c);
+    for (int c = 0; c < CHAR_COUNT; ++c) if (CharAvailable(c)) g_charList.push_back(c);
     g_birdImg = LoadPvrSprite(g_dir + L"\\data\\images\\base\\INGAME_BIRDS_1", "BIRD_RED");
     g_titleA = LoadPng(L"LAUNCHER_AB_A.png");
     g_titleB = LoadPng(L"LAUNCHER_AB_B.png");

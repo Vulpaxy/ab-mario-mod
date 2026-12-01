@@ -98,10 +98,13 @@ local BASE_DEF = "WoodBlock5"
 -- loads the four players' through SLOT1..4, see loadlist_patch.lua);
 -- names: <ID>_<STATE>_<R|L>_<n>. Players use their own character's prefix (S.char).
 local FRAMES = type(MARIO_FRAMES) == "table" and MARIO_FRAMES or {}   -- from mario_frames.lua
-local CHAR_IDS = { "MARIO", "LUIGI", "YMARIO", "PLUIGI", "RTOAD", "OTOAD", "YTOAD", "GTOAD", "BTOAD", "PTOAD" }
--- recoloured characters (tools/render/make_recolors.py) use their original's voice
+local CHAR_IDS = { "MARIO", "LUIGI", "YMARIO", "PLUIGI", "RTOAD", "OTOAD", "YTOAD", "GTOAD", "BTOAD", "PTOAD",
+                   "WARIO", "WALUIGI", "RWARIO", "GWALUIGI" }   -- last four: optional mod (README)
+-- recoloured characters (tools/render/make_recolors.py) use their original's
+-- voice; the optional Wario/Waluigi have none: plain sound effects (plain_*.wav)
 local VOICE = { YMARIO = "mario", PLUIGI = "luigi",
-                RTOAD = "btoad", OTOAD = "btoad", GTOAD = "btoad", PTOAD = "btoad" }
+                RTOAD = "btoad", OTOAD = "btoad", GTOAD = "btoad", PTOAD = "btoad",
+                WARIO = "plain", WALUIGI = "plain", RWARIO = "plain", GWALUIGI = "plain" }
 
 -- One fixed set of internal game keys per player. AB Mario.exe (tools/mario_pad)
 -- maps each player's own keyboard/controller bindings onto their set and keeps
@@ -134,9 +137,14 @@ local soundsReady = false
 local function setupSounds()
   if soundsReady or not createAudio then return end
   soundsReady = true
+  local sets = {}
   for i = 1, #CHAR_IDS do
-    local id = CHAR_IDS[i]:lower()
-    for _, c in pairs(VOICE[CHAR_IDS[i]] and {} or SOUND_CLIPS) do
+    if not VOICE[CHAR_IDS[i]] then sets[#sets + 1] = CHAR_IDS[i]:lower() end
+  end
+  sets[#sets + 1] = "plain"
+  for i = 1, #sets do
+    local id = sets[i]
+    for _, c in pairs(SOUND_CLIPS) do
       local clip = c:gsub("^player_", id .. "_")
       pcall(createAudio, { fileName = "/sfx/" .. clip, extension = "wav", clipName = clip })
     end

@@ -88,6 +88,9 @@ def pose(anim, frame, ch):
         rb = ref.body.bone_by_name.get(key) or ref.body.bone_by_name.get(b.name) or b
         s, r, t = anim.bones[key].srt(frame, rb)
         t = [own + (v - rest) * k for own, v, rest in zip(b.trans, t, rb.trans)]
+        # scale relative to the character's own rest scale (KTH's Wario/Waluigi
+        # scale their root bone 1.7x; animations that key it to 1 shrank them)
+        s = [v * (own / rest if rest else 1.0) for v, own, rest in zip(s, b.scale, rb.scale)]
         out[b.name] = srt(s, r, t)
     return out
 
@@ -145,9 +148,33 @@ def build(ch, char_id, ppu, A, r, out_dir, states=STATES, sheet_name=None):
     return counts
 
 
+BONUS_IDS = ("WARIO", "WALUIGI")
+BONUS_FOLDER = "Wario and Waluigi"      # next to AB Mario.exe in the game folder
+
+
+def prepare_bonus(extract, out_dir):
+    """Wario/Waluigi come from KTH's optional mod (README "Bonus characters"): the
+    player unzips it into <game>/Wario and Waluigi. Unpack its Kinopio.arc as
+    <extract>/KinopioKTH, where render.py's WARIO/WALUIGI entries look."""
+    target = os.path.join(extract, "KinopioKTH")
+    game = os.path.abspath(os.path.join(out_dir, "..", "..", ".."))   # <game>/data/images/base
+    folder = os.path.join(game, BONUS_FOLDER)
+    arcs = [os.path.join(root, f) for root, _d, files in os.walk(folder) for f in files if f.lower() == "kinopio.arc"]
+    if arcs:
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        import u8_extract                                         # tools/u8_extract.py
+        u8_extract.extract(arcs[0], target)
+        return
+    if not os.path.exists(os.path.join(target, "g3d", "model.brres")):
+        sys.exit(f"Wario/Waluigi: put the contents of KTH's mod zip in {folder} "
+                 "(see the README.txt there), then run this again.")
+
+
 def main():
     extract, anims_path, out_dir, frames_lua = sys.argv[1:5]
     ids = sys.argv[5:] or ["MARIO", "LUIGI", "YTOAD", "BTOAD"]
+    if any(i in BONUS_IDS for i in ids):
+        prepare_bonus(extract, out_dir)
     r, f = open_brres(anims_path)
     A = f["AnmChr(NW4R)"]
     # one pixel scale for everyone, set by Mario's standing height
