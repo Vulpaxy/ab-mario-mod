@@ -22,6 +22,8 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <objidl.h>
+#include <gdiplus.h>
 #include <mmsystem.h>
 #include <xinput.h>
 #include <atomic>
@@ -713,8 +715,295 @@ enum { ID_PLAY = 900, ID_ONLINE = 904, ID_RESET = 901, ID_COUNT = 902, ID_EDIT =
        ID_CHAR = 910, ID_DEV = 920, ID_ROW = 1000 };   // char/dev: +player; rows: ID_ROW + a*10 + {0,1,2}
 HWND g_kbText[ACTION_COUNT], g_padText[ACTION_COUNT], g_status;
 HWND g_countBox, g_editBox, g_charBox[MAXP], g_devBox[MAXP], g_pLabel[MAXP];
-HFONT g_font;
-const int TABLE_Y = 236;
+HFONT g_font, g_boldFont;
+const int TOP = 116;                       // header (title + characters) above the panel
+const int OX = 14, OY = TOP + 10;       // controls sit inside the panel's card
+const int TABLE_Y = 236 + OY;
+const int WIN_W = 782 + 2 * OX;
+const int WIN_H = TABLE_Y + 26 + ACTION_COUNT * 34 + 72;
+
+// ---------------------------------------------------------------- theme
+// Sky, clouds and hills behind a wooden panel; the chosen characters (loaded at
+// runtime from the sprite sheets the tools generated in the game folder) stand
+// on the panel next to a red bird. Buttons are owner-drawn.
+using namespace Gdiplus;
+const COLORREF kPanel = RGB(255, 246, 222);
+const COLORREF kHeading = RGB(122, 64, 20);
+HBRUSH g_panelBrush;
+std::vector<HWND> g_headings;
+Bitmap* g_charImg[CHAR_COUNT] = {};
+
+// <ID>_IDLE_R_0 from data/images/base/<ID>_SHEET_1.{dat,png}, cropped to its
+// visible pixels. The sheet PNGs hold premultiplied alpha, so the pixels are
+// copied unchanged into a premultiplied bitmap.
+Bitmap* LoadIdleFrame(int c) {
+    std::wstring id = kCharIds[c];
+    std::wstring base = g_dir + L"\\data\\images\\base\\" + id + L"_SHEET_1";
+    int rx = 0, ry = 0, rw = 144, rh = 192;
+    HANDLE f = CreateFileW((base + L".dat").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f != INVALID_HANDLE_VALUE) {
+        std::string d(GetFileSize(f, nullptr), '\0');
+        DWORD got = 0;
+        ReadFile(f, &d[0], (DWORD)d.size(), &got, nullptr);
+        CloseHandle(f);
+        std::string want;
+        for (wchar_t ch : id) want += (char)ch;
+        want += "_IDLE_R_0";
+        size_t p = 16;
+        auto u16 = [&](size_t at) { return at + 1 < d.size() ? ((unsigned char)d[at] << 8) | (unsigned char)d[at + 1] : 0; };
+        if (d.size() > 20 && d.compare(0, 4, "KA3D") == 0 && d.compare(8, 4, "SPRT") == 0) {
+            int tex = u16(p); p += 2;
+            for (int t = 0; t < tex; ++t) p += 2 + u16(p);
+            int n = u16(p); p += 2;
+            for (int i = 0; i < n && p < d.size(); ++i) {
+                int len = u16(p);
+                std::string nm = d.substr(p + 2, len);
+                p += 2 + len;
+                if (nm == want) { rx = u16(p); ry = u16(p + 2); rw = u16(p + 4); rh = u16(p + 6); break; }
+                p += 12;
+            }
+        }
+    }
+    Bitmap src((base + L".png").c_str());
+    if (src.GetLastStatus() != Ok || rx + rw > (int)src.GetWidth() || ry + rh > (int)src.GetHeight()) return nullptr;
+    Rect r(rx, ry, rw, rh);
+    BitmapData bd;
+    if (src.LockBits(&r, ImageLockModeRead, PixelFormat32bppARGB, &bd) != Ok) return nullptr;
+    int x0 = rw, y0 = rh, x1 = -1, y1 = -1;
+    for (int y = 0; y < rh; ++y) {
+        const UINT32* row = (const UINT32*)((const BYTE*)bd.Scan0 + y * bd.Stride);
+        for (int x = 0; x < rw; ++x)
+            if (row[x] >> 24) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
+    }
+    Bitmap* out = nullptr;
+    if (x1 >= 0) {
+        int w = x1 - x0 + 1, h = y1 - y0 + 1;
+        out = new Bitmap(w, h, PixelFormat32bppPARGB);
+        Rect orc(0, 0, w, h);
+        BitmapData od;
+        if (out->LockBits(&orc, ImageLockModeWrite, PixelFormat32bppPARGB, &od) == Ok) {
+            for (int y = 0; y < h; ++y)
+                memcpy((BYTE*)od.Scan0 + y * od.Stride, (const BYTE*)bd.Scan0 + (y0 + y) * bd.Stride + x0 * 4, w * 4);
+            out->UnlockBits(&od);
+        }
+    }
+    src.UnlockBits(&bd);
+    return out;
+}
+
+void RoundRectPath(GraphicsPath& p, REAL x, REAL y, REAL w, REAL h, REAL r) {
+    REAL d = r * 2;
+    p.AddArc(x, y, d, d, 180, 90);
+    p.AddArc(x + w - d, y, d, d, 270, 90);
+    p.AddArc(x + w - d, y + h - d, d, d, 0, 90);
+    p.AddArc(x, y + h - d, d, d, 90, 90);
+    p.CloseFigure();
+}
+
+void DrawCloud(Graphics& g, REAL x, REAL y, REAL s) {
+    SolidBrush b(Color(235, 255, 255, 255));
+    g.FillEllipse(&b, x, y + 10 * s, 40 * s, 24 * s);
+    g.FillEllipse(&b, x + 14 * s, y, 34 * s, 30 * s);
+    g.FillEllipse(&b, x + 34 * s, y + 8 * s, 34 * s, 24 * s);
+    g.FillRectangle(&b, x + 14 * s, y + 18 * s, 40 * s, 16 * s);
+}
+
+// a round red bird: body, belly, tail, crest, angry brows, beak
+void DrawRedBird(Graphics& g, REAL cx, REAL cy, REAL r) {
+    SolidBrush black(Color(255, 30, 20, 20));
+    g.FillRectangle(&black, cx - r - r * 0.45f, cy - r * 0.05f, r * 0.6f, r * 0.16f);      // tail
+    g.FillRectangle(&black, cx - r - r * 0.4f, cy + r * 0.18f, r * 0.55f, r * 0.14f);
+    SolidBrush crest(Color(255, 200, 24, 30));
+    g.FillEllipse(&crest, cx - r * 0.15f, cy - r * 1.32f, r * 0.34f, r * 0.55f);
+    g.FillEllipse(&crest, cx + r * 0.1f, cy - r * 1.22f, r * 0.3f, r * 0.45f);
+    LinearGradientBrush body(PointF(cx, cy - r), PointF(cx, cy + r), Color(255, 238, 52, 44), Color(255, 186, 18, 24));
+    g.FillEllipse(&body, cx - r, cy - r, r * 2, r * 2);
+    Pen edge(Color(255, 110, 10, 14), 2);
+    g.DrawEllipse(&edge, cx - r, cy - r, r * 2, r * 2);
+    SolidBrush belly(Color(255, 246, 226, 196));
+    g.FillEllipse(&belly, cx - r * 0.55f, cy + r * 0.25f, r * 1.25f, r * 0.7f);
+    SolidBrush white(Color(255, 255, 255, 255));
+    g.FillEllipse(&white, cx + r * 0.05f, cy - r * 0.35f, r * 0.42f, r * 0.42f);
+    g.FillEllipse(&white, cx + r * 0.45f, cy - r * 0.3f, r * 0.38f, r * 0.38f);
+    g.FillEllipse(&black, cx + r * 0.22f, cy - r * 0.2f, r * 0.15f, r * 0.15f);
+    g.FillEllipse(&black, cx + r * 0.6f, cy - r * 0.17f, r * 0.14f, r * 0.14f);
+    Pen brow(Color(255, 30, 20, 20), r * 0.2f);
+    brow.SetStartCap(LineCapRound); brow.SetEndCap(LineCapRound);
+    g.DrawLine(&brow, cx - r * 0.02f, cy - r * 0.55f, cx + r * 0.48f, cy - r * 0.32f);
+    g.DrawLine(&brow, cx + r * 0.88f, cy - r * 0.5f, cx + r * 0.56f, cy - r * 0.3f);
+    PointF beak[3] = { PointF(cx + r * 0.32f, cy + r * 0.05f), PointF(cx + r * 1.12f, cy + r * 0.2f), PointF(cx + r * 0.36f, cy + r * 0.42f) };
+    SolidBrush yellow(Color(255, 252, 186, 30));
+    g.FillPolygon(&yellow, beak, 3);
+    Pen beakEdge(Color(255, 160, 90, 10), 1.2f);
+    g.DrawPolygon(&beakEdge, beak, 3);
+}
+
+// a "?" block
+void DrawQBlock(Graphics& g, REAL x, REAL y, REAL s) {
+    GraphicsPath p; RoundRectPath(p, x, y, s, s, s * 0.12f);
+    LinearGradientBrush fill(PointF(x, y), PointF(x, y + s), Color(255, 255, 206, 60), Color(255, 232, 150, 10));
+    g.FillPath(&fill, &p);
+    Pen edge(Color(255, 120, 60, 10), 2.5f);
+    g.DrawPath(&edge, &p);
+    SolidBrush rivet(Color(255, 150, 80, 10));
+    REAL m = s * 0.12f, d = s * 0.09f;
+    g.FillEllipse(&rivet, x + m, y + m, d, d); g.FillEllipse(&rivet, x + s - m - d, y + m, d, d);
+    g.FillEllipse(&rivet, x + m, y + s - m - d, d, d); g.FillEllipse(&rivet, x + s - m - d, y + s - m - d, d, d);
+    FontFamily ff(L"Arial Black");
+    GraphicsPath q;
+    StringFormat sf; sf.SetAlignment(StringAlignmentCenter); sf.SetLineAlignment(StringAlignmentCenter);
+    q.AddString(L"?", -1, &ff, FontStyleRegular, s * 0.72f, RectF(x, y + s * 0.04f, s, s), &sf);
+    Matrix sh; sh.Translate(2, 2);
+    GraphicsPath q2; q2.AddPath(&q, FALSE); q2.Transform(&sh);
+    SolidBrush shadow(Color(255, 150, 80, 10)), white(Color(255, 255, 255, 255));
+    g.FillPath(&shadow, &q2);
+    g.FillPath(&white, &q);
+}
+
+void PaintBackground(Graphics& g, int W, int H) {
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+    g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+    LinearGradientBrush sky(PointF(0, 0), PointF(0, (REAL)H), Color(255, 74, 168, 238), Color(255, 182, 230, 255));
+    g.FillRectangle(&sky, 0, 0, W, H);
+    DrawCloud(g, 330, 10, 0.8f);
+    DrawCloud(g, 610, 4, 0.6f);
+    DrawCloud(g, 720, 40, 0.5f);
+    // hills peeking out behind the panel
+    SolidBrush hill1(Color(255, 76, 176, 64)), hill2(Color(255, 54, 150, 50));
+    Pen hillEdge(Color(255, 30, 90, 30), 2);
+    g.FillEllipse(&hill2, 250.0f, TOP - 50.0f, 200.0f, 140.0f); g.DrawEllipse(&hillEdge, 250.0f, TOP - 50.0f, 200.0f, 140.0f);
+    g.FillEllipse(&hill1, 360.0f, TOP - 34.0f, 160.0f, 120.0f); g.DrawEllipse(&hillEdge, 360.0f, TOP - 34.0f, 160.0f, 120.0f);
+    g.FillEllipse(&hill2, -40.0f, TOP - 30.0f, 180.0f, 110.0f); g.DrawEllipse(&hillEdge, -40.0f, TOP - 30.0f, 180.0f, 110.0f);
+
+    // title
+    FontFamily black(L"Arial Black");
+    GraphicsPath title;
+    title.AddString(L"AB MARIO", -1, &black, FontStyleRegular, 50, PointF(14, 4), nullptr);
+    Pen outer(Color(255, 40, 16, 8), 11), inner(Color(255, 255, 255, 255), 6);
+    outer.SetLineJoin(LineJoinRound); inner.SetLineJoin(LineJoinRound);
+    g.DrawPath(&outer, &title);
+    g.DrawPath(&inner, &title);
+    LinearGradientBrush red(PointF(0, 14), PointF(0, 66), Color(255, 255, 70, 56), Color(255, 196, 16, 20));
+    g.FillPath(&red, &title);
+    GraphicsPath sub;
+    sub.AddString(L"ANGRY BIRDS  ×  SUPER MARIO", -1, &black, FontStyleRegular, 15, PointF(20, 72), nullptr);
+    Pen subEdge(Color(255, 40, 16, 8), 4); subEdge.SetLineJoin(LineJoinRound);
+    g.DrawPath(&subEdge, &sub);
+    SolidBrush yellow(Color(255, 255, 212, 40));
+    g.FillPath(&yellow, &sub);
+
+    // wooden panel
+    REAL px = 8, py = (REAL)TOP, pw = (REAL)W - 16, ph = (REAL)H - TOP - 8;
+    GraphicsPath shadowP; RoundRectPath(shadowP, px + 3, py + 5, pw, ph, 14);
+    SolidBrush shadow(Color(70, 0, 0, 0));
+    g.FillPath(&shadow, &shadowP);
+    GraphicsPath wood; RoundRectPath(wood, px, py, pw, ph, 14);
+    LinearGradientBrush woodB(PointF(0, py), PointF(0, py + ph), Color(255, 176, 112, 52), Color(255, 120, 70, 28));
+    g.FillPath(&woodB, &wood);
+    Pen grain(Color(60, 70, 34, 8), 1);
+    for (REAL y = py + 3; y < py + 9; y += 3) g.DrawLine(&grain, px + 12, y, px + pw - 12, y);
+    Pen woodEdge(Color(255, 84, 46, 14), 2.5f);
+    g.DrawPath(&woodEdge, &wood);
+    GraphicsPath card; RoundRectPath(card, px + 8, py + 10, pw - 16, ph - 18, 9);
+    SolidBrush cardB(Color(255, GetRValue(kPanel), GetGValue(kPanel), GetBValue(kPanel)));
+    g.FillPath(&cardB, &card);
+    Pen cardEdge(Color(255, 214, 180, 120), 1.5f);
+    g.DrawPath(&cardEdge, &card);
+    // divider between the players and the controls
+    Pen div(Color(255, 226, 196, 140), 2);
+    g.DrawLine(&div, px + 24, (REAL)OY + 192, px + pw - 24, (REAL)OY + 192);
+
+    // the line-up: a "?" block, a red bird and each player's character on the plank
+    DrawQBlock(g, 452, 14, 36);
+    DrawRedBird(g, 482, py - 17, 17);
+    int n = g_numPlayers;
+    REAL x = (REAL)W - 26;
+    const REAL scale = 0.82f;
+    for (int p = n - 1; p >= 0; --p) {
+        Bitmap* img = g_charImg[g_char[p]];
+        if (!img) continue;
+        REAL w = img->GetWidth() * scale, h = img->GetHeight() * scale;
+        x -= std::max(w, 52.0f) + 8;
+        REAL cx = x + std::max(w, 52.0f) / 2;
+        SolidBrush foot(Color(60, 0, 0, 0));
+        g.FillEllipse(&foot, cx - w * 0.4f, py - 3, w * 0.8f, 6.0f);
+        g.DrawImage(img, RectF(cx - w / 2, py + 2 - h, w, h));
+        GraphicsPath tag;
+        std::wstring t = L"P" + std::to_wstring(p + 1);
+        StringFormat sf; sf.SetAlignment(StringAlignmentCenter);
+        tag.AddString(t.c_str(), -1, &black, FontStyleRegular, 13, RectF(cx - 20, py - h - 18, 40, 18), &sf);
+        Pen tagEdge(Color(255, 40, 16, 8), 3.5f); tagEdge.SetLineJoin(LineJoinRound);
+        g.DrawPath(&tagEdge, &tag);
+        SolidBrush tagFill(Color(255, 255, 255, 255));
+        g.FillPath(&tagFill, &tag);
+    }
+}
+
+// Owner-drawn buttons: Play = green, Play online = blue, Reset = wood,
+// "+ Key"/"+ Pad" = "?"-block yellow, Clear = grey.
+void DrawButton(const DRAWITEMSTRUCT* d) {
+    int id = (int)d->CtlID;
+    RECT rc = d->rcItem;
+    REAL w = (REAL)(rc.right - rc.left), h = (REAL)(rc.bottom - rc.top);
+    bool down = (d->itemState & ODS_SELECTED) != 0, focus = (d->itemState & ODS_FOCUS) != 0;
+    Color top, bot, edge, text;
+    bool darkText = false;
+    if (id == ID_PLAY)        { top = Color(255, 110, 214, 80);  bot = Color(255, 40, 150, 40);  edge = Color(255, 20, 90, 20); }
+    else if (id == ID_ONLINE) { top = Color(255, 92, 170, 255);  bot = Color(255, 30, 100, 220); edge = Color(255, 16, 56, 140); }
+    else if (id == ID_RESET)  { top = Color(255, 196, 132, 70);  bot = Color(255, 140, 86, 36);  edge = Color(255, 84, 46, 14); }
+    else if (id >= ID_ROW && (id - ID_ROW) % 10 == 2)
+                              { top = Color(255, 236, 228, 214); bot = Color(255, 200, 190, 172); edge = Color(255, 130, 116, 96); darkText = true; }
+    else                      { top = Color(255, 255, 214, 70);  bot = Color(255, 236, 160, 16); edge = Color(255, 140, 76, 10);  darkText = true; }
+
+    HDC mem = CreateCompatibleDC(d->hDC);
+    HBITMAP bmp = CreateCompatibleBitmap(d->hDC, (int)w, (int)h);
+    HGDIOBJ old = SelectObject(mem, bmp);
+    {
+        Graphics g(mem);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+        g.Clear(Color(255, GetRValue(kPanel), GetGValue(kPanel), GetBValue(kPanel)));
+        REAL r = std::min(10.0f, h / 3), off = down ? 2.0f : 0.0f;
+        GraphicsPath base; RoundRectPath(base, 1, 3, w - 3, h - 5, r);
+        SolidBrush baseB(edge);
+        g.FillPath(&baseB, &base);
+        GraphicsPath body; RoundRectPath(body, 1, 1 + off, w - 3, h - 6, r);
+        LinearGradientBrush fill(PointF(0, off), PointF(0, h - 4 + off), top, bot);
+        g.FillPath(&fill, &body);
+        Pen pen(edge, 1.5f);
+        g.DrawPath(&pen, &body);
+        GraphicsPath shine; RoundRectPath(shine, 4, 3 + off, w - 9, (h - 6) * 0.42f, r * 0.7f);
+        SolidBrush shineB(Color(70, 255, 255, 255));
+        g.FillPath(&shineB, &shine);
+        if (focus) {
+            Pen fp(Color(160, 255, 255, 255), 1.2f); fp.SetDashStyle(DashStyleDot);
+            GraphicsPath fr; RoundRectPath(fr, 4, 4 + off, w - 9, h - 12, r * 0.7f);
+            g.DrawPath(&fp, &fr);
+        }
+        wchar_t label[64] = {};
+        GetWindowTextW(d->hwndItem, label, 64);
+        bool big = id == ID_PLAY || id == ID_ONLINE || id == ID_RESET;
+        FontFamily ff(big ? L"Arial Black" : L"Segoe UI");
+        StringFormat sf; sf.SetAlignment(StringAlignmentCenter); sf.SetLineAlignment(StringAlignmentCenter);
+        RectF tr(0, off - 1, w - 1, h - 4);
+        GraphicsPath tp;
+        tp.AddString(label, -1, &ff, big ? FontStyleRegular : FontStyleBold, id == ID_PLAY ? 17.0f : big ? 13.0f : 13.0f, tr, &sf);
+        if (darkText) {
+            SolidBrush tb(Color(255, 90, 44, 8));
+            g.FillPath(&tb, &tp);
+        } else {
+            Pen te(edge, 3); te.SetLineJoin(LineJoinRound);
+            g.DrawPath(&te, &tp);
+            SolidBrush tb(Color(255, 255, 255, 255));
+            g.FillPath(&tb, &tp);
+        }
+    }
+    BitBlt(d->hDC, rc.left, rc.top, (int)w, (int)h, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, old);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+}
 
 // device list entries for the "Plays with" boxes (same for every player)
 struct DevOption { bool kb; std::wstring pad, name; };
@@ -772,6 +1061,7 @@ void FillDeviceBox(int p) {
 
 void RefreshPlayers() {
     int n = g_numPlayers;
+    if (g_wnd) InvalidateRect(g_wnd, nullptr, FALSE);
     for (int p = 0; p < MAXP; ++p) {
         bool on = p < n;
         EnableWindow(g_charBox[p], on); EnableWindow(g_devBox[p], on); EnableWindow(g_pLabel[p], on);
@@ -860,36 +1150,45 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CREATE: {
         g_wnd = h;
         static const wchar_t* counts[] = { L"1 player", L"2 players", L"3 players", L"4 players" };
-        MakeCtl(h, L"STATIC", L"Players", 0, 16, 18, 80, 20, 0);
-        g_countBox = MakeCombo(h, 110, 14, 120, ID_COUNT, counts, 4);
+        auto heading = [&](const wchar_t* t, int x, int y, int w) {
+            HWND c = MakeCtl(h, L"STATIC", t, 0, OX + x, OY + y, w, 20, 0);
+            SendMessageW(c, WM_SETFONT, (WPARAM)g_boldFont, TRUE);
+            g_headings.push_back(c);
+            return c;
+        };
+        auto btn = [&](const wchar_t* t, int x, int y, int w, int hgt, int id) {
+            return MakeCtl(h, L"BUTTON", t, BS_OWNERDRAW | WS_TABSTOP, OX + x, OY + y, w, hgt, id);
+        };
+        heading(L"Players", 16, 18, 80);
+        g_countBox = MakeCombo(h, OX + 110, OY + 14, 120, ID_COUNT, counts, 4);
         SendMessageW(g_countBox, CB_SETCURSEL, g_numPlayers - 1, 0);
-        MakeCtl(h, L"STATIC", L"Character", 0, 110, 46, 150, 20, 0);
-        MakeCtl(h, L"STATIC", L"Plays with", 0, 300, 46, 200, 20, 0);
+        heading(L"Character", 110, 46, 150);
+        heading(L"Plays with", 300, 46, 200);
         for (int p = 0; p < MAXP; ++p) {
             int y = 66 + p * 32;
-            g_pLabel[p] = MakeCtl(h, L"STATIC", (L"Player " + std::to_wstring(p + 1)).c_str(), 0, 16, y + 4, 90, 20, 0);
-            g_charBox[p] = MakeCombo(h, 110, y, 170, ID_CHAR + p, kCharNames, CHAR_COUNT);
-            g_devBox[p] = MakeCombo(h, 300, y, 466, ID_DEV + p, nullptr, 0);
+            g_pLabel[p] = MakeCtl(h, L"STATIC", (L"Player " + std::to_wstring(p + 1)).c_str(), 0, OX + 16, OY + y + 4, 90, 20, 0);
+            g_charBox[p] = MakeCombo(h, OX + 110, OY + y, 170, ID_CHAR + p, kCharNames, CHAR_COUNT);
+            g_devBox[p] = MakeCombo(h, OX + 300, OY + y, 466, ID_DEV + p, nullptr, 0);
         }
-        MakeCtl(h, L"STATIC", L"Controls for", 0, 16, 204, 90, 20, 0);
-        g_editBox = MakeCombo(h, 110, 200, 220, ID_EDIT, nullptr, 0);
-        MakeCtl(h, L"STATIC", L"Action", 0, 16, TABLE_Y, 150, 20, 0);
-        MakeCtl(h, L"STATIC", L"Keyboard", 0, 170, TABLE_Y, 200, 20, 0);
-        MakeCtl(h, L"STATIC", L"Controller", 0, 440, TABLE_Y, 200, 20, 0);
+        heading(L"Controls for", 16, 204, 92);
+        g_editBox = MakeCombo(h, OX + 110, OY + 200, 220, ID_EDIT, nullptr, 0);
+        heading(L"Action", 16, TABLE_Y - OY, 150);
+        heading(L"Keyboard", 170, TABLE_Y - OY, 200);
+        heading(L"Controller", 440, TABLE_Y - OY, 200);
         for (int a = 0; a < ACTION_COUNT; ++a) {
-            int y = TABLE_Y + 26 + a * 34;
-            MakeCtl(h, L"STATIC", kActionName[a], 0, 16, y + 4, 150, 20, 0);
-            g_kbText[a] = MakeCtl(h, L"STATIC", L"", SS_ENDELLIPSIS, 170, y + 4, 190, 20, 0);
-            MakeCtl(h, L"BUTTON", L"+ Key", BS_PUSHBUTTON, 364, y, 60, 26, ID_ROW + a * 10 + 0);
-            g_padText[a] = MakeCtl(h, L"STATIC", L"", SS_ENDELLIPSIS, 440, y + 4, 200, 20, 0);
-            MakeCtl(h, L"BUTTON", L"+ Pad", BS_PUSHBUTTON, 644, y, 60, 26, ID_ROW + a * 10 + 1);
-            MakeCtl(h, L"BUTTON", L"Clear", BS_PUSHBUTTON, 710, y, 56, 26, ID_ROW + a * 10 + 2);
+            int y = TABLE_Y - OY + 26 + a * 34;
+            MakeCtl(h, L"STATIC", kActionName[a], 0, OX + 16, OY + y + 4, 150, 20, 0);
+            g_kbText[a] = MakeCtl(h, L"STATIC", L"", SS_ENDELLIPSIS, OX + 170, OY + y + 4, 190, 20, 0);
+            btn(L"+ Key", 364, y, 60, 28, ID_ROW + a * 10 + 0);
+            g_padText[a] = MakeCtl(h, L"STATIC", L"", SS_ENDELLIPSIS, OX + 440, OY + y + 4, 200, 20, 0);
+            btn(L"+ Pad", 644, y, 60, 28, ID_ROW + a * 10 + 1);
+            btn(L"Clear", 710, y, 56, 28, ID_ROW + a * 10 + 2);
         }
-        int y = TABLE_Y + 26 + ACTION_COUNT * 34 + 10;
-        g_status = MakeCtl(h, L"STATIC", L"", SS_ENDELLIPSIS, 16, y + 6, 340, 20, 0);
-        MakeCtl(h, L"BUTTON", L"Play online", BS_PUSHBUTTON, 364, y, 126, 30, ID_ONLINE);
-        MakeCtl(h, L"BUTTON", L"Reset controls", BS_PUSHBUTTON, 500, y, 130, 30, ID_RESET);
-        MakeCtl(h, L"BUTTON", L"Play", BS_DEFPUSHBUTTON, 640, y, 126, 30, ID_PLAY);
+        int y = TABLE_Y - OY + 26 + ACTION_COUNT * 34 + 8;
+        g_status = MakeCtl(h, L"STATIC", L"", SS_ENDELLIPSIS, OX + 16, OY + y + 9, 340, 20, 0);
+        btn(L"Play online", 364, y, 126, 36, ID_ONLINE);
+        btn(L"Reset controls", 500, y, 130, 36, ID_RESET);
+        btn(L"PLAY", 640, y, 126, 36, ID_PLAY);
         RefreshPlayers();
         SetTimer(h, 1, 1000, nullptr);
         Refresh();
@@ -960,9 +1259,31 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (g_capture != CAP_NONE && GetTickCount() - g_captureStart > kCaptureMs) g_capture = CAP_NONE;
         Refresh();
         return 0;
-    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORSTATIC: {
+        HWND c = (HWND)lp;
+        bool head = std::find(g_headings.begin(), g_headings.end(), c) != g_headings.end();
         SetBkMode((HDC)wp, TRANSPARENT);
-        return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
+        SetTextColor((HDC)wp, !IsWindowEnabled(c) ? RGB(180, 160, 130) : head ? kHeading : RGB(50, 34, 20));
+        return (LRESULT)g_panelBrush;
+    }
+    case WM_DRAWITEM:
+        DrawButton((const DRAWITEMSTRUCT*)lp);
+        return TRUE;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc; GetClientRect(h, &rc);
+        HDC mem = CreateCompatibleDC(dc);
+        HBITMAP bmp = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
+        HGDIOBJ old = SelectObject(mem, bmp);
+        { Graphics g(mem); PaintBackground(g, rc.right, rc.bottom); }
+        BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem);
+        EndPaint(h, &ps);
+        return 0;
+    }
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
@@ -990,17 +1311,25 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     NONCLIENTMETRICSW ncm = { sizeof(ncm) };
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
     g_font = CreateFontIndirectW(&ncm.lfMessageFont);
+    LOGFONTW bold = ncm.lfMessageFont;
+    bold.lfWeight = FW_BOLD;
+    g_boldFont = CreateFontIndirectW(&bold);
+    g_panelBrush = CreateSolidBrush(kPanel);
+    GdiplusStartupInput gsi;
+    ULONG_PTR gdiplusToken = 0;
+    GdiplusStartup(&gdiplusToken, &gsi, nullptr);
+    for (int c = 0; c < CHAR_COUNT; ++c) g_charImg[c] = LoadIdleFrame(c);
 
     WNDCLASSW wc = {};
     wc.lpfnWndProc = WndProc;
     wc.hInstance = inst;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
+    wc.hbrBackground = nullptr;
     wc.lpszClassName = L"ABMarioLauncher";
     RegisterClassW(&wc);
 
-    RECT r = { 0, 0, 782, TABLE_Y + 26 + ACTION_COUNT * 34 + 56 };
-    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    RECT r = { 0, 0, WIN_W, WIN_H };
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     AdjustWindowRect(&r, style, FALSE);
     HWND h = CreateWindowW(L"ABMarioLauncher", L"AB Mario - Players & Controls", style, CW_USEDEFAULT, CW_USEDEFAULT,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
@@ -1018,5 +1347,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     WaitForSingleObject(worker, 1000);
     if (g_hook) UnhookWindowsHookEx(g_hook);
     timeEndPeriod(1);
+    for (auto* img : g_charImg) delete img;
+    GdiplusShutdown(gdiplusToken);
     return 0;
 }

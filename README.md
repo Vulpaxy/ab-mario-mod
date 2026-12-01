@@ -29,6 +29,8 @@ sprites, animations, voices and sound effects) is generated on your machine from
 - **Launcher (`AB Mario.exe`):** players, characters, devices and controls;
   remaps anything; controllers also drive the menus (cursor + click). **Play
   online** starts Parsec (or opens its download page if it isn't installed).
+  Themed Angry Birds x Mario look; shows the chosen characters (loaded from
+  the sprite sheets generated in your game folder).
 - **Controllers:** Xbox (XInput) and DirectInput pads (Switch Pro, DualShock,
   DualSense, generic USB) at the same time.
 
