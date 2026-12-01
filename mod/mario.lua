@@ -571,6 +571,8 @@ if type(origCollision) == "function" then
         local before = strengthSnap[otherName]
         if type(other) == "table" and type(other.strength) == "number" and before and other.strength < before then
           other.strength = before                       -- undo the body's impact damage
+          -- the engine already listed it as dead if that damage emptied it
+          if before > 0 and type(deadBlocks) == "table" then deadBlocks[otherName] = nil end
         end
         local ok, err = pcall(onMarioCollision, other)
         if not ok then logOnce("cerr" .. tostring(err), "collision error: " .. tostring(err)) end
