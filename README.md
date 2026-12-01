@@ -27,7 +27,8 @@ sprites, animations, voices and sound effects) is generated on your machine from
   (keyboard and/or controller, listed by name) and control mapping. The camera
   follows player 1.
 - **Launcher (`AB Mario.exe`):** players, characters, devices and controls;
-  remaps anything; controllers also drive the menus (cursor + click).
+  remaps anything; controllers also drive the menus (cursor + click). **Play
+  online** starts Parsec (or opens its download page if it isn't installed).
 - **Controllers:** Xbox (XInput) and DirectInput pads (Switch Pro, DualShock,
   DualSense, generic USB) at the same time.
 
@@ -109,12 +110,13 @@ CXX="/path/to/llvm-mingw/bin/x86_64-w64-mingw32-clang++"
 
 ## Playing online
 
-The mod has no netcode. Instead, one person hosts the game and friends stream
-it with [Parsec](https://parsec.app) (free), getting video, sound and their own
-controller on the host's PC. Friends don't need either game or the mod.
+Online play requires **[Parsec](https://parsec.app)** (free). The mod has no
+netcode. Instead, one person hosts the game and friends stream it with Parsec,
+getting video, sound and their own controller on the host's PC. Friends don't
+need either game or the mod.
 
 1. Everyone installs Parsec and makes an account. The host sets everything up as
-   above.
+   above and presses **Play online** in the launcher, which starts Parsec.
 2. The host invites friends (Parsec: *Share* → invite link, or add them as
    friends). Once a friend has joined, the host makes sure the friend's
    **Gamepad** permission is on.

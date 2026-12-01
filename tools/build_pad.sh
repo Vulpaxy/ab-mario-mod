@@ -9,6 +9,6 @@ GAME="${GAME:?set GAME to your Angry Birds test copy (see README)}"
 CXX="${CXX:-x86_64-w64-mingw32-clang++}"
 mkdir -p dist
 "$CXX" -std=c++17 -O2 -Wall -static -municode -mwindows -o "dist/AB Mario.exe" \
-    tools/mario_pad/mario_pad.cpp -lwinmm -ladvapi32
+    tools/mario_pad/mario_pad.cpp -lwinmm -ladvapi32 -lshell32
 cp "dist/AB Mario.exe" "$GAME/"
 echo "built dist/AB Mario.exe -> $GAME"

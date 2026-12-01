@@ -21,6 +21,7 @@
 #define UNICODE
 #endif
 #include <windows.h>
+#include <shellapi.h>
 #include <mmsystem.h>
 #include <xinput.h>
 #include <atomic>
@@ -673,8 +674,42 @@ void Play() {
     g_gamePid = pi.dwProcessId;
 }
 
+// ---------------------------------------------------------------- online (Parsec)
+// Online play = the host streams the game with Parsec; guests' controllers then
+// appear here as Xbox controllers. "Play online" starts the game and Parsec, or
+// opens Parsec's download page when it isn't installed.
+std::wstring FindParsec() {
+    const wchar_t* vars[] = { L"ProgramFiles", L"ProgramW6432", L"ProgramFiles(x86)", L"APPDATA", L"LOCALAPPDATA" };
+    for (const wchar_t* v : vars) {
+        wchar_t base[MAX_PATH];
+        if (!GetEnvironmentVariableW(v, base, MAX_PATH)) continue;
+        std::wstring exe = std::wstring(base) + L"\\Parsec\\parsecd.exe";
+        if (GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES) return exe;
+    }
+    return L"";
+}
+
+void PlayOnline(HWND h) {
+    std::wstring parsec = FindParsec();
+    if (parsec.empty()) {
+        if (MessageBoxW(h, L"Online play uses Parsec (free), which isn't installed.\n\n"
+                        L"Open the Parsec download page?", L"AB Mario - Play online", MB_YESNO | MB_ICONINFORMATION) == IDYES)
+            ShellExecuteW(h, L"open", L"https://parsec.app/downloads", nullptr, nullptr, SW_SHOWNORMAL);
+        return;
+    }
+    std::wstring dir = parsec.substr(0, parsec.find_last_of(L'\\'));
+    ShellExecuteW(h, L"open", parsec.c_str(), nullptr, dir.c_str(), SW_SHOWNORMAL);
+    MessageBoxW(h, L"Parsec is starting.\n\n"
+                L"1. In Parsec, invite your friends (Share -> invite link) and let them join.\n"
+                L"2. Turn on each friend's Gamepad permission.\n"
+                L"3. Their controllers then appear here: set each friend's player to it under \"Plays with\".\n"
+                L"4. Press Play.\n\n"
+                L"Friends should use controllers - a guest's keyboard controls player 1.",
+                L"AB Mario - Play online", MB_ICONINFORMATION);
+}
+
 // ---------------------------------------------------------------- UI
-enum { ID_PLAY = 900, ID_RESET = 901, ID_COUNT = 902, ID_EDIT = 903,
+enum { ID_PLAY = 900, ID_ONLINE = 904, ID_RESET = 901, ID_COUNT = 902, ID_EDIT = 903,
        ID_CHAR = 910, ID_DEV = 920, ID_ROW = 1000 };   // char/dev: +player; rows: ID_ROW + a*10 + {0,1,2}
 HWND g_kbText[ACTION_COUNT], g_padText[ACTION_COUNT], g_status;
 HWND g_countBox, g_editBox, g_charBox[MAXP], g_devBox[MAXP], g_pLabel[MAXP];
@@ -851,7 +886,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             MakeCtl(h, L"BUTTON", L"Clear", BS_PUSHBUTTON, 710, y, 56, 26, ID_ROW + a * 10 + 2);
         }
         int y = TABLE_Y + 26 + ACTION_COUNT * 34 + 10;
-        g_status = MakeCtl(h, L"STATIC", L"", SS_ENDELLIPSIS, 16, y + 6, 470, 20, 0);
+        g_status = MakeCtl(h, L"STATIC", L"", SS_ENDELLIPSIS, 16, y + 6, 340, 20, 0);
+        MakeCtl(h, L"BUTTON", L"Play online", BS_PUSHBUTTON, 364, y, 126, 30, ID_ONLINE);
         MakeCtl(h, L"BUTTON", L"Reset controls", BS_PUSHBUTTON, 500, y, 130, 30, ID_RESET);
         MakeCtl(h, L"BUTTON", L"Play", BS_DEFPUSHBUTTON, 640, y, 126, 30, ID_PLAY);
         RefreshPlayers();
@@ -862,6 +898,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COMMAND: {
         int id = LOWORD(wp), note = HIWORD(wp);
         if (id == ID_PLAY) { Play(); Refresh(); }
+        else if (id == ID_ONLINE) { PlayOnline(h); Refresh(); }
         else if (id == ID_COUNT && note == CBN_SELCHANGE) {
             g_numPlayers = (int)SendMessageW(g_countBox, CB_GETCURSEL, 0, 0) + 1;
             SettingsChanged(h);
