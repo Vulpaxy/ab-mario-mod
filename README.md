@@ -1,5 +1,9 @@
 # AB Mario Mod
 
+<p align="center">
+  <img src="docs/launcher.png" alt="The AB Mario launcher with Mario, Luigi, Yellow Toad and Blue Toad selected" width="826">
+</p>
+
 Play **New Super Mario Bros. Wii**-style platforming inside **Angry Birds (PC)**
 levels — as Mario, Luigi or one of six Toads, with up to 4 players.
 
