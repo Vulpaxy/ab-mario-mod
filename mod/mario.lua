@@ -676,6 +676,60 @@ end
 -- NSMBW shell handling: press run next to a bird to pick it up, keep holding
 -- run to carry it in front of Mario's chest, release run to throw it.
 -- (Birds already ignore Mario's body, so holding one inside his reach is fine.)
+---------------------------------------------------------------- thrown birds
+-- A thrown bird works like a launched one: it keeps its own damage against
+-- each material (its definition's damageFactors) and uses its ability the way a
+-- tap would (the game's triggerSpecialty): right away for most birds, when it
+-- hits something for Bomb (BOMB), and after a second for Matilda (GRENADE).
+local abilityQueue = {}
+local ABILITY_WAIT = { GRENADE = 1.0 }        -- seconds; default: next step
+local ABILITY_ON_HIT = { BOMB = true }
+
+local function queueAbility(w, name)
+  local b = w[name]
+  local okd, def = pcall(getObjectDefinition, name)
+  if type(b) ~= "table" or not okd or type(def) ~= "table" then return end
+  if def.damageFactors and not b.damageFactors then b.damageFactors = def.damageFactors end
+  if def.materialName and not b.materialName then b.materialName = def.materialName end
+  local spec = def.specialty
+  if not spec or b.specialtyTriggered then return end   -- red / Terence, or already used
+  abilityQueue[#abilityQueue + 1] = { name = name, spec = spec,
+                                      t = ABILITY_WAIT[spec] or 0.05, onHit = ABILITY_ON_HIT[spec] }
+  log("queued " .. tostring(spec) .. " for " .. name)
+end
+
+-- run the game's ability code on this bird without disturbing the slingshot
+-- bird's state (triggerSpecialty retargets the camera/flyingBird for splits and
+-- clears birdSpecialtyAvailable)
+local function fireAbility(b, spec)
+  if not triggerSpecialty then return end
+  local fb, cam, ob, bs, bsa = flyingBird, cameraTargetObject, otherBirds, birdSpecialty, birdSpecialtyAvailable
+  local ok, err = pcall(triggerSpecialty, b)
+  flyingBird, cameraTargetObject, otherBirds, birdSpecialty, birdSpecialtyAvailable = fb, cam, ob, bs, bsa
+  log((ok and "ability " or "ability failed ") .. tostring(spec) .. " " .. tostring(b.name) .. (ok and "" or (": " .. tostring(err))))
+end
+
+local function stepAbilities(dt)
+  local w = objects and objects.world
+  if type(w) ~= "table" then abilityQueue = {}; return end
+  local keep = {}
+  for i = 1, #abilityQueue do
+    local q = abilityQueue[i]
+    local b = w[q.name]
+    local held = false
+    for k = 1, #P do held = held or P[k].carry == q.name end
+    if type(b) == "table" and not held and not b.specialtyTriggered then
+      q.t = q.t - dt
+      if (q.onHit and b.hasCollided) or (not q.onHit and q.t <= 0) then
+        fireAbility(b, q.spec)
+      else
+        keep[#keep + 1] = q
+      end
+    end
+  end
+  abilityQueue = keep
+end
+
 local function holdPoint(o)
   local box = type(MARIO_BOX) == "table" and MARIO_BOX or { w = 2.1, h = 4.3 }
   return num(o.x) + S.face * (box.w / 2 + 0.9), num(o.y) - box.h * 0.1
@@ -735,6 +789,7 @@ function carry(w, o, run, nvx, nvy, dt)
     pcall(applyImpulse, S.carry, m * vx, m * vy, num(b.x), num(b.y))
     -- treat it like a launched bird (it deals damage and counts as used)
     b.shot, b.hasCollided = true, false
+    queueAbility(w, S.carry)
     S.thrown, S.thrownT = S.carry, 0.2
     log("threw " .. S.carry)
     S.carry, S.throwTimer = nil, T.throwPose
@@ -1168,6 +1223,7 @@ end
 local function stepAll(dt)
   if levelName ~= lastLevel then
     lastLevel = levelName
+    abilityQueue = {}
     readConfig()
     P = {}
     for i = 1, NP do P[i] = newState(i) end
@@ -1190,6 +1246,8 @@ local function stepAll(dt)
     end
   end
   for i = 2, #P do pcall(keepOnScreen, P[i]) end
+  local okA, errA = pcall(stepAbilities, dt)
+  if not okA then logOnce("aberr" .. tostring(errA), "ability error: " .. tostring(errA)) end
   S, KEYS = P[1], KEYSETS[1]
 end
 
