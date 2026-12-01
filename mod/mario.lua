@@ -532,6 +532,22 @@ local function onMarioCollision(other)
   end
 end
 
+-- The engine takes physics damage off both objects before it reports a
+-- collision. To it, a player is a heavy wooden block, so landing on a pig (or
+-- walking on glass) did plank-sized damage on top of the stomp. Remember every
+-- object's strength before each physics step and give back anything a player's
+-- body took; stomps, head-bumps and pounds then deal their own damage.
+local strengthSnap = {}
+
+local function snapshotStrength()
+  local w = objects and objects.world
+  if type(w) ~= "table" then return end
+  strengthSnap = {}
+  for name, o in pairs(w) do
+    if type(o) == "table" and type(o.strength) == "number" then strengthSnap[name] = o.strength end
+  end
+end
+
 local origCollision = blockCollision
 if type(origCollision) == "function" then
   blockCollision = function(a, b, ...)
@@ -541,7 +557,12 @@ if type(origCollision) == "function" then
       if p.key and (a == p.key or b == p.key) then
         S = p
         local w = objects and objects.world
-        local other = w and w[(a == p.key) and b or a]
+        local otherName = (a == p.key) and b or a
+        local other = w and w[otherName]
+        local before = strengthSnap[otherName]
+        if type(other) == "table" and type(other.strength) == "number" and before and other.strength < before then
+          other.strength = before                       -- undo the body's impact damage
+        end
         local ok, err = pcall(onMarioCollision, other)
         if not ok then logOnce("cerr" .. tostring(err), "collision error: " .. tostring(err)) end
       end
@@ -1347,6 +1368,7 @@ local function stepAll(dt)
     end
   end
   for i = 2, #P do pcall(keepOnScreen, P[i]) end
+  pcall(snapshotStrength)                         -- before the next physics step
   local okD, errD = pcall(flushDeaths)
   if not okD then logOnce("derr" .. tostring(errD), "death error: " .. tostring(errD)) end
   local okA, errA = pcall(stepAbilities, dt)
