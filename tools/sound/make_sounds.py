@@ -37,7 +37,17 @@ BONUS_VOICES = {"PEACH": ("Peach", "KO2"), "DAISY": ("Rosalina and Daisy", "KO")
 
 
 def bonus_brsar(game, folder):
-    for root, _d, files in os.walk(os.path.join(game, folder)):
+    # <launcher>/Bonus Characters/<folder> (game in <launcher>/Game), or older layouts
+    for base in (os.path.join(game, "..", "Bonus Characters", folder),
+                 os.path.join(game, "Bonus Characters", folder), os.path.join(game, folder)):
+        found = _find_brsar(base)
+        if found:
+            return found
+    return None
+
+
+def _find_brsar(base):
+    for root, _d, files in os.walk(base):
         for f in files:
             if f.lower() == "wii_mj2d_sound.brsar":
                 return os.path.join(root, f)

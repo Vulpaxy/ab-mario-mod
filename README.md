@@ -45,7 +45,7 @@ sprites, animations, voices and sound effects) is generated on your machine from
   Themed Angry Birds x Mario look: title from the Angry Birds and NSMBW logos,
   the game's red bird, the chosen characters, and its own icon (all made from
   your games by the tools, never shipped). For the desktop, point a shortcut's
-  icon at `data/images/base/LAUNCHER_ICON.ico`. **Check for updates**
+  icon at `Game/data/images/base/LAUNCHER_ICON.ico`. **Check for updates**
   installs the latest release of the launcher and the mod (never the game);
   **What's new** lists every release and what it added.
 - **Controllers:** Xbox (XInput) and DirectInput pads (Switch Pro, DualShock,
@@ -79,17 +79,31 @@ Everything can be remapped per player in the launcher.
 
 ## Setup
 
+Everything lives in one folder, with only the launcher on top:
+
+```
+AB Mario/
+  AB Mario.exe            the launcher
+  Game/                   your copy of Angry Birds ($GAME below)
+  Bonus Characters/       optional characters' folders (see "Bonus characters")
+  Settings/               mario_controls.ini: players, characters, controls
+```
+
+The launcher makes `Bonus Characters` and `Settings` itself. (Older installs
+with the game and launcher in one folder still work.)
+
 All paths below are examples. Machine-specific paths can go in
 `tools/local.env` (sourced by the build scripts, not committed):
 
 ```sh
-GAME="/c/Games/AB Mario"                      # your COPY of the Angry Birds folder
+GAME="/c/Games/AB Mario/Game"                 # your COPY of the Angry Birds folder
 CC="/path/to/llvm-mingw/bin/i686-w64-mingw32-clang"
 CXX="/path/to/llvm-mingw/bin/x86_64-w64-mingw32-clang++"
 ```
 
-1. **Copy the game.** Copy your Angry Birds install folder somewhere writable
-   (that copy is `$GAME`). Never mod the original install.
+1. **Copy the game.** Copy your Angry Birds install folder's contents into a
+   `Game` folder inside a new `AB Mario` folder (that copy is `$GAME`). Never mod
+   the original install.
    Note: the copy shares its save folder (`%APPDATA%\Rovio\Angry Birds`) with the
    original — back it up first.
 
@@ -129,18 +143,19 @@ CXX="/path/to/llvm-mingw/bin/x86_64-w64-mingw32-clang++"
    sh tools/build_pad.sh
    ```
 
-7. Start **`AB Mario.exe`** in `$GAME`, choose players/characters/controls, press **Play**.
+7. Start **`AB Mario.exe`** (step 6 put it in the `AB Mario` folder, above `Game`),
+   choose players/characters/controls, press **Play**.
 
 ## Bonus characters (optional)
 
 More characters come from fan mods for NSMBW. The mods aren't included here -
 their authors ask that they're downloaded from their own pages - so you get them
-there, put them in a folder next to the launcher, and render them on your
+there, put them in their folder in `Bonus Characters`, and render them on your
 machine. Nothing made from them is shared. Peach, Daisy and Rosalina speak with
 the voice clips their mods ship; Wario and Waluigi's mod has none, so they use
 the plain sound effects without voice clips.
 
-| Folder (next to `AB Mario.exe`) | Characters | Mod, by |
+| Folder (in `Bonus Characters`) | Characters | Mod, by |
 |---|---|---|
 | `Wario and Waluigi` | Wario, Waluigi, Red Wario, Green Waluigi (the last two recoloured to look like Mario and Luigi) | [Wario & Waluigi over Yellow/Blue Toad](https://gamebanana.com/mods/250282) by **KTH**, with help from LJSTAR and Insidious_NX. Its Wario and Waluigi models are ported from Nintendo / Square Enix games. License: CC BY-NC-ND 4.0. |
 | `Peach` | Peach | **Peach & Daisy** by **StupidMarioBros1Fan**, who reworked the model and animated the dress for every animation. Download the *NSMBW Version* from the link in the [release video](https://www.youtube.com/watch?v=w7DS45UM2og). Only its Peach is used. |
@@ -149,8 +164,8 @@ the plain sound effects without voice clips.
 Peach, Daisy and Rosalina move with their mods' own animations (the dresses are
 animated), scaled to stay a little taller than Luigi.
 
-1. Start `AB Mario.exe` once: it makes the three folders next to itself (in your
-   game copy), each with a `README.txt` saying where to get its mod.
+1. Start `AB Mario.exe` once: it makes the three folders in `Bonus Characters`
+   (next to itself), each with a `README.txt` saying where to get its mod.
 2. Download a mod from its page, unzip it, and put everything from it in its
    folder. The tools find the files they need (`Kinopio.arc`, and `P_rcha.arc`
    for the princesses) in any subfolder. The game's own Toads aren't touched.

@@ -7,8 +7,10 @@ cd "$(dirname "$0")/.."
 [ -f tools/local.env ] && . tools/local.env
 GAME="${GAME:?set GAME to your Angry Birds test copy (see README)}"
 CXX="${CXX:-x86_64-w64-mingw32-clang++}"
+# the launcher sits above the game copy when that's in a "Game" folder
+if [ "$(basename "$GAME")" = "Game" ]; then LAUNCHER_DIR="$(dirname "$GAME")"; else LAUNCHER_DIR="$GAME"; fi
 mkdir -p dist
 "$CXX" -std=c++17 -O2 -Wall -static -municode -mwindows -o "dist/AB Mario.exe" \
     tools/mario_pad/mario_pad.cpp -lwinmm -ladvapi32 -lshell32 -lgdiplus -lole32 -lwinhttp
-cp "dist/AB Mario.exe" "$GAME/"
-echo "built dist/AB Mario.exe -> $GAME"
+cp "dist/AB Mario.exe" "$LAUNCHER_DIR/"
+echo "built dist/AB Mario.exe -> $LAUNCHER_DIR"

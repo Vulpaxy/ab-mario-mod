@@ -228,10 +228,20 @@ def bonus_of(cid):
     return next(((folder, b) for folder, b in BONUS.items() if cid in b["ids"]), (None, None))
 
 
+def bonus_dir(out_dir, folder):
+    """<launcher>/Bonus Characters/<folder> (the game being <launcher>/Game), or the
+    older layout's <game>/<folder>."""
+    game = os.path.abspath(os.path.join(out_dir, "..", "..", ".."))   # <game>/data/images/base
+    for cand in (os.path.join(game, "..", "Bonus Characters", folder),
+                 os.path.join(game, "Bonus Characters", folder), os.path.join(game, folder)):
+        if os.path.isdir(cand):
+            return os.path.abspath(cand)
+    return os.path.abspath(os.path.join(game, "..", "Bonus Characters", folder))
+
+
 def prepare_bonus(extract, out_dir, folder, arcs):
     """Unpack a bonus mod's archives from <game>/<folder> into the extract."""
-    game = os.path.abspath(os.path.join(out_dir, "..", "..", ".."))   # <game>/data/images/base
-    src = os.path.join(game, folder)
+    src = bonus_dir(out_dir, folder)
     found = {}
     for root, _d, files in os.walk(src):
         for f in files:

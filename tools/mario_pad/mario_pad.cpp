@@ -134,7 +134,10 @@ std::atomic<DWORD> g_gamePid{ 0 };
 std::atomic<bool> g_quit{ false };
 std::atomic<bool> g_levelMode{ false };
 HWND g_wnd = nullptr;
-std::wstring g_dir, g_ini;
+// g_dir: the launcher's folder. g_gameDir: the game copy - "Game" inside it (the
+// tidy layout: launcher on top, game / bonus characters / settings in folders),
+// or g_dir itself for older installs with everything in one folder.
+std::wstring g_dir, g_gameDir, g_ini;
 const UINT WM_REFRESH = WM_APP + 1;        // wp: 1 = save bindings
 const UINT WM_PADS_CHANGED = WM_APP + 2;
 
@@ -309,7 +312,7 @@ std::wstring IniGet(const wchar_t* sec, const wchar_t* key, const wchar_t* def) 
 // the optional characters only count once their sprite sheets are installed
 bool CharAvailable(int c) {
     if (c < OPTIONAL_FROM) return true;
-    std::wstring dat = g_dir + L"\\data\\images\\base\\" + kCharIds[c] + L"_SHEET_1.dat";
+    std::wstring dat = g_gameDir + L"\\data\\images\\base\\" + kCharIds[c] + L"_SHEET_1.dat";
     return GetFileAttributesW(dat.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
@@ -409,7 +412,7 @@ bool WriteConfigSheet() {
     auto be32 = [](uint32_t v) { std::string s(4, 0); s[0] = (char)(v >> 24); s[1] = (char)(v >> 16); s[2] = (char)(v >> 8); s[3] = (char)v; return s; };
     std::string sprt = "SPRT" + be32((uint32_t)body.size()) + body;
     std::string file = "KA3D" + be32((uint32_t)sprt.size()) + sprt;
-    std::wstring path = g_dir + L"\\data\\images\\base\\CONFIG_SHEET.dat";
+    std::wstring path = g_gameDir + L"\\data\\images\\base\\CONFIG_SHEET.dat";
     HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
     DWORD w = 0;
@@ -422,7 +425,7 @@ bool WriteConfigSheet() {
 // (mod/loadlist_patch.lua): copy each player's character's .dat there (players
 // always have four different characters, so unused slots are still distinct).
 bool WriteSlotSheets() {
-    std::wstring base = g_dir + L"\\data\\images\\base\\";
+    std::wstring base = g_gameDir + L"\\data\\images\\base\\";
     std::wstring missing;
     for (int p = 0; p < MAXP; ++p)
         for (int n = 1; n <= 2; ++n) {
@@ -507,7 +510,7 @@ LRESULT CALLBACK KeyHook(int code, WPARAM wp, LPARAM lp) {
 // ---------------------------------------------------------------- worker
 bool HeartbeatFresh() {
     WIN32_FILE_ATTRIBUTE_DATA fa;
-    std::wstring path = g_dir + L"\\data\\mario_state.lua";
+    std::wstring path = g_gameDir + L"\\data\\mario_state.lua";
     if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa)) return false;
     FILETIME now;
     GetSystemTimeAsFileTime(&now);
@@ -703,11 +706,11 @@ void Play() {
         MessageBoxW(g_wnd, L"Could not write data\\images\\base\\CONFIG_SHEET.dat - the game will start "
                     L"with its previous player setup.", L"AB Mario", MB_ICONWARNING);
     if (!WriteSlotSheets()) return;
-    std::wstring exe = g_dir + L"\\AngryBirds.exe";
+    std::wstring exe = g_gameDir + L"\\AngryBirds.exe";
     std::wstring cmd = L"\"" + exe + L"\"";
     STARTUPINFOW si = { sizeof(si) };
     PROCESS_INFORMATION pi = {};
-    if (!CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, g_dir.c_str(), &si, &pi)) {
+    if (!CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, g_gameDir.c_str(), &si, &pi)) {
         MessageBoxW(g_wnd, (L"Could not start " + exe).c_str(), L"AB Mario", MB_ICONERROR);
         return;
     }
@@ -968,9 +971,18 @@ const BonusFolder kBonusFolders[] = {
     { L"Peach", kPeachReadme },
 };
 
+std::wstring BonusRoot() { return g_dir + L"\\Bonus Characters"; }
+
 void EnsureBonusFolder() {
+    CreateDirectoryW(BonusRoot().c_str(), nullptr);
+    for (const BonusFolder& b : kBonusFolders) {               // older installs: folders on top
+        std::wstring old = g_dir + L"\\" + b.folder, now = BonusRoot() + L"\\" + b.folder;
+        if (GetFileAttributesW(old.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW(now.c_str()) == INVALID_FILE_ATTRIBUTES)
+            MoveFileW(old.c_str(), now.c_str());
+    }
     for (const BonusFolder& b : kBonusFolders) {
-        std::wstring dir = g_dir + L"\\" + b.folder;
+        std::wstring dir = BonusRoot() + L"\\" + b.folder;
         CreateDirectoryW(dir.c_str(), nullptr);             // fine if it already exists
         std::wstring readme = dir + L"\\README.txt";
         if (GetFileAttributesW(readme.c_str()) != INVALID_FILE_ATTRIBUTES) continue;
@@ -1039,7 +1051,7 @@ void CheckForUpdates(HWND h) {
     std::wstring dir = g_dir;
     std::wstring problems;
     if (!modData.empty()) {
-        std::wstring mod = dir + L"\\data\\scripts_common\\mario_mod.lua", tmp = mod + L".new";
+        std::wstring mod = g_gameDir + L"\\data\\scripts_common\\mario_mod.lua", tmp = mod + L".new";
         if (!WriteWholeFile(tmp, modData) || !MoveFileExW(tmp.c_str(), mod.c_str(), MOVEFILE_REPLACE_EXISTING)) {
             DeleteFileW(tmp.c_str());
             problems += L"\n- couldn't write data\\scripts_common\\mario_mod.lua";
@@ -1102,7 +1114,7 @@ Bitmap *g_titleA, *g_titleB, *g_titleMario, *g_logoAB, *g_logoNSMBW;   // from t
 HICON g_iconBig, g_iconSmall;                                          // from tools/render/make_icon.py
 
 Bitmap* LoadPng(const wchar_t* name) {
-    std::wstring path = g_dir + L"\\data\\images\\base\\" + name;
+    std::wstring path = g_gameDir + L"\\data\\images\\base\\" + name;
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return nullptr;
     Bitmap* b = new Bitmap(path.c_str());
     if (b->GetLastStatus() != Ok) { delete b; return nullptr; }
@@ -1178,7 +1190,7 @@ Bitmap* LoadPvrSprite(const std::wstring& sheet, const std::string& name) {
 // copied unchanged into a premultiplied bitmap.
 Bitmap* LoadIdleFrame(int c) {
     std::wstring id = kCharIds[c];
-    std::wstring base = g_dir + L"\\data\\images\\base\\" + id + L"_SHEET_1";
+    std::wstring base = g_gameDir + L"\\data\\images\\base\\" + id + L"_SHEET_1";
     int rx = 0, ry = 0, rw = 144, rh = 192;
     std::string want;
     for (wchar_t ch : id) want += (char)ch;
@@ -1913,9 +1925,20 @@ std::wstring ExeDir() {
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     InitializeCriticalSection(&g_lock);
     g_dir = ExeDir();
+    {
+        std::wstring sub = g_dir + L"\\Game";
+        g_gameDir = GetFileAttributesW((sub + L"\\AngryBirds.exe").c_str()) != INVALID_FILE_ATTRIBUTES ? sub : g_dir;
+    }
     CleanupOldLauncher();
     EnsureBonusFolder();
-    g_ini = g_dir + L"\\mario_controls.ini";
+    CreateDirectoryW((g_dir + L"\\Settings").c_str(), nullptr);
+    g_ini = g_dir + L"\\Settings\\mario_controls.ini";
+    {                                                           // older installs: ini on top
+        std::wstring old = g_dir + L"\\mario_controls.ini";
+        if (GetFileAttributesW(old.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW(g_ini.c_str()) == INVALID_FILE_ATTRIBUTES)
+            MoveFileW(old.c_str(), g_ini.c_str());
+    }
     LoadXInput();
     LoadSettings();
     PollPads(g_pads);
@@ -1932,13 +1955,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     GdiplusStartup(&gdiplusToken, &gsi, nullptr);
     for (int c = 0; c < CHAR_COUNT; ++c) g_charImg[c] = LoadIdleFrame(c);
     for (int c = 0; c < CHAR_COUNT; ++c) if (CharAvailable(c)) g_charList.push_back(c);
-    g_birdImg = LoadPvrSprite(g_dir + L"\\data\\images\\base\\INGAME_BIRDS_1", "BIRD_RED");
+    g_birdImg = LoadPvrSprite(g_gameDir + L"\\data\\images\\base\\INGAME_BIRDS_1", "BIRD_RED");
     g_titleA = LoadPng(L"LAUNCHER_AB_A.png");
     g_titleB = LoadPng(L"LAUNCHER_AB_B.png");
     g_titleMario = LoadPng(L"LAUNCHER_MARIO.png");
     g_logoAB = LoadPng(L"LAUNCHER_AB_LOGO.png");
     g_logoNSMBW = LoadPng(L"LAUNCHER_NSMBW_LOGO.png");
-    std::wstring ico = g_dir + L"\\data\\images\\base\\LAUNCHER_ICON.ico";
+    std::wstring ico = g_gameDir + L"\\data\\images\\base\\LAUNCHER_ICON.ico";
     g_iconBig = (HICON)LoadImageW(nullptr, ico.c_str(), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_LOADFROMFILE);
     g_iconSmall = (HICON)LoadImageW(nullptr, ico.c_str(), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_LOADFROMFILE);
 
