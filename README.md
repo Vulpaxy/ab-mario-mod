@@ -37,8 +37,11 @@ sprites, animations, voices and sound effects) is generated on your machine from
 - **Interaction:** stomp pigs (combo sounds climb like NSMBW), ground-pound or
   head-bump blocks to damage them, carry and throw birds, birds pass through you.
 - **Multiplayer:** 1-4 players (local, or online via Parsec), each with their own character, device
-  (keyboard and/or controller, listed by name) and control mapping. The camera
-  follows player 1.
+  (the keyboard or a controller, listed by name) and control mapping. The camera
+  follows player 1. Players interact like in NSMBW: bounce off each other's
+  heads, ground pound or drill each other over, pick each other up (run + spin)
+  and throw each other (somersaulting), wriggle free with jump - and thrown birds
+  knock players over too.
 - **Launcher (`AB Mario.exe`):** players, characters, devices and controls;
   remaps anything; controllers also drive the menus (cursor + click). **Play
   online** starts Parsec (or opens its download page if it isn't installed).
