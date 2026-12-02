@@ -298,6 +298,9 @@ def main():
                 cppu = ppu * MAX_BONUS_HEIGHT / tall
                 print(f"{cid}: {tall:.2f}x Mario's height -> scaled to {MAX_BONUS_HEIGHT}x")
         counts = build(ch, cid, cppu, cA, cr, out_dir, toad=toad, snap_ground=bool(b and b["anims"]))
+        # the squashed frame (jumped on by another player), from the standing one
+        from squish import add_squish
+        add_squish(os.path.join(out_dir, f"{cid}_SHEET_1.png"), os.path.join(out_dir, f"{cid}_SHEET_1.dat"))
         prop = Mario.character(extract, cid, propeller=True)
         # tall mod characters' propeller poses lift them up out of the cell top:
         # draw those frames lower (they're only shown in mid-air)

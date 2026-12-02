@@ -336,17 +336,17 @@ void LoadSettings() {
         for (int i = 0; i < CHAR_COUNT; ++i) if (c == kCharIds[i]) g_char[p] = i;
         if (!CharAvailable(g_char[p]))                  // its optional mod isn't installed (any more)
             for (int i = 0; i < CHAR_COUNT; ++i) if (std::wstring(kDefaultChars[p]) == kCharIds[i]) g_char[p] = i;
-        // device: saved controller id + keyboard flag; else player N gets the Nth controller
+        // device: the keyboard OR one controller (by id). Saved choice; else player 1
+        // gets the keyboard and players 2-4 the controllers in order
         PlayerDev d;
         std::wstring pad = IniGet(ps.c_str(), L"pad", L"?");
         if (pad != L"?") {
             d.pad = pad;
             d.padName = IniGet(ps.c_str(), L"padname", L"");
-            d.kb = IniGet(ps.c_str(), L"keyboard", L"0") == L"1";
-        } else {
-            d.kb = p == 0;
-            if ((size_t)p < pads.size()) { d.pad = pads[p].id; d.padName = pads[p].name; }
+        } else if (p > 0 && (size_t)(p - 1) < pads.size()) {
+            d.pad = pads[p - 1].id; d.padName = pads[p - 1].name;
         }
+        d.kb = d.pad.empty();                           // (old "keyboard + controller": the controller)
         g_dev[p] = d;
     }
     if (legacy) {                                       // older single-player character choice
@@ -762,7 +762,7 @@ void PlayOnline(HWND h) {
 //   mario_mod.lua         -> data\scripts_common\mario_mod.lua (the mod itself,
 //                            loaded by the game's patched gamelogic)
 // then shows the release notes and restarts the launcher.
-const wchar_t* kVersion = L"1.12.0";
+const wchar_t* kVersion = L"1.13.0";
 const wchar_t* kReleaseApi = L"https://api.github.com/repos/Vulpaxy/ab-mario-mod/releases/latest";
 
 bool HttpGet(const std::wstring& url, std::string& out, std::wstring& err) {
@@ -1090,7 +1090,7 @@ void CheckForUpdates(HWND h) {
 // ---------------------------------------------------------------- UI
 enum { ID_PLAY = 900, ID_ONLINE = 904, ID_UPDATE = 905, ID_NOTES = 906, ID_RESET = 901, ID_COUNT = 902, ID_EDIT = 903,
        ID_CHAR = 910, ID_DEV = 920, ID_ROW = 1000 };   // char/dev: +player; rows: ID_ROW + a*10 + {0,1,2}
-HWND g_kbText[ACTION_COUNT], g_padText[ACTION_COUNT], g_status;
+HWND g_bindText[ACTION_COUNT], g_bindHead, g_status;
 HWND g_countBox, g_editBox, g_charBox[MAXP], g_devBox[MAXP], g_pLabel[MAXP];
 HFONT g_font, g_boldFont;
 const int TOP = 150;                       // header (title + characters) above the panel
@@ -1522,13 +1522,11 @@ void FillDeviceBox(int p) {
     bool curFound = cur.pad.empty();
     for (auto& pad : pads) {
         opts.push_back({ false, pad.id, pad.name });
-        opts.push_back({ true, pad.id, L"Keyboard + " + pad.name });
         curFound |= pad.id == cur.pad;
     }
     if (!curFound) {
         std::wstring nm = (cur.padName.empty() ? std::wstring(L"Controller") : cur.padName) + L" (not connected)";
         opts.push_back({ false, cur.pad, nm });
-        opts.push_back({ true, cur.pad, L"Keyboard + " + nm });
     }
     SendMessageW(g_devBox[p], CB_RESETCONTENT, 0, 0);
     int sel = 0;
@@ -1581,13 +1579,20 @@ void Refresh() {
     size_t padCount = g_pads.size();
     LeaveCriticalSection(&g_lock);
     bool xi = ShowXi(ep);
+    EnterCriticalSection(&g_lock);
+    PlayerDev dev = g_dev[ep];
+    LeaveCriticalSection(&g_lock);
+    // one column: the keys or the controller buttons, whichever the player uses
+    SetWindowTextW(g_bindHead, dev.kb ? L"Keyboard" : (dev.padName.empty() ? L"Controller" : dev.padName.c_str()));
     for (int a = 0; a < ACTION_COUNT; ++a) {
-        std::wstring k, p;
-        for (int vk : b.kb[a]) k += (k.empty() ? L"" : L", ") + KeyName(vk);
-        for (int id : (xi ? b.xi[a] : b.gen[a])) p += (p.empty() ? L"" : L", ") + ButtonName(id, xi);
-        if (a <= A_DOWN) p += p.empty() ? L"Left stick" : L", left stick";
-        SetWindowTextW(g_kbText[a], k.empty() ? L"(none)" : k.c_str());
-        SetWindowTextW(g_padText[a], p.empty() ? L"(none)" : p.c_str());
+        std::wstring t;
+        if (dev.kb) {
+            for (int vk : b.kb[a]) t += (t.empty() ? L"" : L", ") + KeyName(vk);
+        } else {
+            for (int id : (xi ? b.xi[a] : b.gen[a])) t += (t.empty() ? L"" : L", ") + ButtonName(id, xi);
+            if (a <= A_DOWN) t += t.empty() ? L"Left stick" : L", left stick";
+        }
+        SetWindowTextW(g_bindText[a], t.empty() ? L"(none)" : t.c_str());
     }
     std::wstring s;
     std::wstring left = std::to_wstring((kCaptureMs - std::min<DWORD>(kCaptureMs, GetTickCount() - g_captureStart)) / 1000 + 1);
@@ -1793,15 +1798,12 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         heading(L"Controls for", 16, 204, 92);
         g_editBox = MakeCombo(h, OX + 110, OY + 200, 220, ID_EDIT, nullptr, 0);
         heading(L"Action", 16, TABLE_Y - OY, 150);
-        heading(L"Keyboard", 170, TABLE_Y - OY, 200);
-        heading(L"Controller", 440, TABLE_Y - OY, 200);
+        g_bindHead = heading(L"Keyboard", 190, TABLE_Y - OY, 440);
         for (int a = 0; a < ACTION_COUNT; ++a) {
             int y = TABLE_Y - OY + 26 + a * 34;
-            MakeCtl(h, L"STATIC", kActionName[a], 0, OX + 16, OY + y + 4, 150, 20, 0);
-            g_kbText[a] = MakeCtl(h, L"STATIC", L"", SS_ENDELLIPSIS, OX + 170, OY + y + 4, 190, 20, 0);
-            btn(L"+ Key", 364, y, 60, 28, ID_ROW + a * 10 + 0);
-            g_padText[a] = MakeCtl(h, L"STATIC", L"", SS_ENDELLIPSIS, OX + 440, OY + y + 4, 200, 20, 0);
-            btn(L"+ Pad", 644, y, 60, 28, ID_ROW + a * 10 + 1);
+            MakeCtl(h, L"STATIC", kActionName[a], 0, OX + 16, OY + y + 4, 170, 20, 0);
+            g_bindText[a] = MakeCtl(h, L"STATIC", L"", SS_ENDELLIPSIS, OX + 190, OY + y + 4, 440, 20, 0);
+            btn(L"+ Add", 638, y, 66, 28, ID_ROW + a * 10 + 0);
             btn(L"Clear", 710, y, 56, 28, ID_ROW + a * 10 + 2);
         }
         int y = TABLE_Y - OY + 26 + ACTION_COUNT * 34 + 8;
@@ -1854,13 +1856,14 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (id >= ID_ROW) {
             int a = (id - ID_ROW) / 10, kind = (id - ID_ROW) % 10;
             if (a < ACTION_COUNT) {
-                if (kind == 0) { g_captureAction = a; g_capture = CAP_KEY; g_captureStart = GetTickCount(); }
-                else if (kind == 1) { g_captureAction = a; g_capture = CAP_PAD; g_captureStart = GetTickCount(); }
-                else {
+                EnterCriticalSection(&g_lock); bool kb = g_dev[g_edit].kb; LeaveCriticalSection(&g_lock);
+                if (kind == 0) {                        // + Add: a key or a button, per the player's device
+                    g_captureAction = a; g_capture = kb ? CAP_KEY : CAP_PAD; g_captureStart = GetTickCount();
+                } else {                                // Clear: that device's bindings
                     bool xi = ShowXi(g_edit);
                     EnterCriticalSection(&g_lock);
-                    g_bind[g_edit].kb[a].clear();
-                    if (xi) g_bind[g_edit].xi[a].clear(); else g_bind[g_edit].gen[a].clear();
+                    if (kb) g_bind[g_edit].kb[a].clear();
+                    else if (xi) g_bind[g_edit].xi[a].clear(); else g_bind[g_edit].gen[a].clear();
                     LeaveCriticalSection(&g_lock);
                     SaveSettings();
                 }

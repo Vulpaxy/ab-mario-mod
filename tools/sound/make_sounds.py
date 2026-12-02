@@ -66,6 +66,14 @@ CLIPS = {
     "player_land":       ["voice:SE_PLY_LAND_DIRT"],
     # NSMBW shell kick ("kame keru") + throw voice; SE_PLY_KICK is an empty sequence
     "player_throw":      ["SE_EMY_KAME_KERU", "voice:SE_VOC_{V}_NAGERU"],
+    # throwing another player: just the throw voice (no shell kick); characters
+    # without a voice (PLAIN) get the kick instead (see PLAIN_ONLY)
+    "player_throwplayer": ["voice:SE_VOC_{V}_NAGERU"],
+    # knocked over by another player's ground pound or a thrown bird: the "ouch"
+    # NSMBW plays when ground-pounded by a player (voiceless: a thud)
+    "player_knocked":    ["voice:SE_VOC_{V}_HIP_ATTACKED"],
+    # bouncing off another player's head (NSMBW's own sound for it)
+    "player_stompplayer": ["SE_PLY_PLAYER_FUMU"],
     # propeller suit: launch (+ each character's own propeller voice), spin while
     # drifting, drill, drill landing
     "player_prop":       ["SE_PLY_PRPL_JUMP", "voice:SE_VOC_{V}_PRPL_JUMP"],
@@ -74,6 +82,8 @@ CLIPS = {
     "player_drilland":   ["SE_PLY_PRPL_LETDOWN_FAST_LAND"],
 }
 CLIPS.update({f"player_stomp{i}": [f"SE_EMY_FUMU_{i}"] for i in range(1, 8)})
+PLAIN_ONLY = {"player_throwplayer": ["SE_EMY_KAME_KERU"],   # voiceless fallbacks
+              "player_knocked": ["SE_PLY_HIT_GENERAL_OBJ"]}
 
 
 def to_rate(x, rate):
@@ -96,9 +106,18 @@ def part(bs, spec, cache):
     return x
 
 
-def save(path, x):
+# louder clips: gain with soft limiting (the game can't play above full volume)
+GAIN = {"player_knocked": 2.2}
+
+
+def save(path, x, gain=1.0):
     peak = np.abs(x).max() or 1
-    x = np.clip(x / peak * 0.8 * 32767, -32768, 32767).astype("<i2")
+    x = x / peak
+    if gain > 1:
+        x = np.tanh(x * gain) / np.tanh(gain)              # louder, peaks rounded off
+        x = np.clip(x * 0.98 * 32767, -32768, 32767).astype("<i2")
+    else:
+        x = np.clip(x * 0.8 * 32767, -32768, 32767).astype("<i2")
     with wave.open(path, "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
@@ -133,12 +152,16 @@ def make(bs, root, ids, voices, cache):
         os.makedirs(out, exist_ok=True)
         for clip, specs in CLIPS.items():
             specs = [s for s in specs if voices[cid] or "{V}" not in s]   # PLAIN: no voice
+            if not specs:
+                specs = PLAIN_ONLY.get(clip, [])
+            if not specs:
+                continue
             parts = [part(bs, s.replace("{V}", voices[cid] or ""), cache) for s in specs]
             mix = np.zeros(max(len(p) for p in parts), np.float32)
             for p in parts:
                 mix[:len(p)] += p
             name = clip.replace("player_", cid.lower() + "_")      # e.g. luigi_jump2
-            save(os.path.join(out, name + ".wav"), mix[: int(RATE * 2.5)])
+            save(os.path.join(out, name + ".wav"), mix[: int(RATE * 2.5)], GAIN.get(clip, 1.0))
         print(f"{cid:6s} {len(CLIPS)} clips -> {out}")
 
 

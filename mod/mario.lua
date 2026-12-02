@@ -87,6 +87,15 @@ local T = {
   -- pigs: game strengths are small 4, medium 10, helmet 15, large 20,
   -- grandpa 30, king 100 - a stomp kills a normal pig, a pound does twice that
   stompDamage = 10,
+  -- players vs players (NSMBW): bounce off heads, pound/drill knocks down, carry
+  playerSquish = 0.35, -- s squashed after being jumped on
+  playerStun   = 0.9,  -- s knocked down by a ground pound / drill
+  stunPush     = 14,   -- downward speed given when knocked down
+  knockSide    = 9,    -- sideways speed away from the pounder when knocked down
+  throwGrace   = 0.8,  -- s after a throw / wriggling free: those two don't bounce on each other
+  playerThrowX = 28,   -- throwing a player: same speeds as throwing a bird
+  playerThrowUp = 4,
+  birdKnockSide = 13,  -- sideways speed when a thrown bird knocks a player over
   poundPigDamage = 20, -- ground pound / propeller drill
   poundPush   = 9,     -- outward/upward speed given to things in range
   poundShake  = 0,     -- camera shake; 0 = none (user preference; Eagle uses 100)
@@ -132,7 +141,8 @@ local SOUND_CLIPS = { "player_jump", "player_jump2", "player_jump3", "player_pou
                       "player_twirl", "player_stomp1", "player_stomp2", "player_stomp3",
                       "player_stomp4", "player_stomp5", "player_stomp6", "player_stomp7",
                       "player_throw", "player_prop", "player_propspin",
-                      "player_drill", "player_drilland" }
+                      "player_drill", "player_drilland", "player_throwplayer",
+                      "player_knocked", "player_stompplayer" }
 local soundsReady = false
 
 -- every character's clips are installed as <id>_<clip>.wav (mario_jump2.wav...)
@@ -521,12 +531,62 @@ function isTerrain(o, def)
   return num(o.mass) <= 0
 end
 
+-- the player state whose body is this object, if any
+local function playerOf(name)
+  for i = 1, #P do
+    if P[i].key and P[i].key == name then return P[i] end
+  end
+end
+
+-- a sound in another player's voice (sfx uses the active player's character)
+local function sfxAs(pv, name)
+  local saved = S
+  S = pv
+  sfx(name)
+  S = saved
+end
+
+-- knock a player over (ground pound, drill, thrown bird): down for a while,
+-- shoved into the ground and sideways (dir), with their "ouch"
+function knockDown(pv, dir, side)
+  if pv.carriedBy or (pv.stun or 0) > 0 then return false end
+  pv.stun, pv.pushDown, pv.knockDir, pv.knockSide = T.playerStun, true, dir, side
+  sfxAs(pv, "player_knocked")
+  return true
+end
+
+-- landing on another player (NSMBW): a normal landing squashes them and you
+-- bounce off; a ground pound or propeller drill knocks them down
+local function hitPlayer(pv, m, other)
+  if S.carriedBy or pv.carriedBy or S.carry == pv.key or pv.carry == S.key then return end
+  -- just thrown / just wriggled free: not a landing on the other one
+  if (S.graceWith == pv.idx and (S.graceT or 0) > 0) or (pv.graceWith == S.idx and (pv.graceT or 0) > 0) then return end
+  local box = bodyBox()
+  local onTop = num(other.y) > num(m.y) + box.h / 2 - 0.4 and math.abs(num(other.x) - num(m.x)) < box.w * 0.95
+  if not onTop or S.lastVy <= -2 or (S.stompCD or 0) > 0 then return end
+  S.stompCD = 0.2
+  S.pendingBounce = true
+  if S.pound == "fall" or S.prop == "drill" then
+    knockDown(pv, (num(other.x) >= num(m.x)) and 1 or -1)       -- away from the pounder
+    S.pound, S.poundLand = nil, 0.15
+    if S.prop == "drill" then S.prop = "float" end
+    sfx("player_pound")
+    log(S.name .. " pounded " .. pv.name)
+  else
+    pv.squish = T.playerSquish
+    -- their "ouch"; characters without a voice: NSMBW's sound for jumping on a player
+    sfxAs(pv, VOICE[pv.char] == "plain" and "player_stompplayer" or "player_knocked")
+  end
+end
+
 local function onMarioCollision(other)
   local w = objects and objects.world
   local m = w and w[S.key]
   if type(m) ~= "table" or type(other) ~= "table" then return end
   local okd, odef = pcall(getObjectDefinition, other.name)
   if okd and type(odef) == "table" and isBirdDef(odef) then return end   -- birds don't count
+  local pv = playerOf(other.name)
+  if pv and pv ~= S then hitPlayer(pv, m, other); return end   -- players aren't walls/ground
   local dx, dy = num(other.x) - num(m.x), num(other.y) - num(m.y)
   local below = dy > 0.3                                -- y grows downward
   if below then S.groundTimer = T.coyoteTime end
@@ -639,6 +699,12 @@ local function shapeOf(name, b)
   local s = shapeCache[name]
   if s ~= nil then return s end
   s = false
+  -- other players aren't ground or walls for the probes (head bounces are the
+  -- collision code's job; standing "on" a head glued thrown players there)
+  if type(name) == "string" and name:find(PLAYER_NAME, 1, true) then
+    shapeCache[name] = s
+    return s
+  end
   local ok, def = pcall(getObjectDefinition, name)
   if ok and type(def) == "table" and not isBirdDef(def) then   -- birds are never walls
     local scale = type(physicsScale) == "number" and physicsScale or 0.05
@@ -797,12 +863,20 @@ local function poundShock(o)
         if objectContains(name, b, num(o.x) + i * box.w / 3, fy) then under = true; break end
       end
       if under then
+        local pv = playerOf(name)
+        if pv and pv ~= S then                          -- landed on a player: knock them down
+          if knockDown(pv, (num(b.x) >= num(o.x)) and 1 or -1) then   -- away from the pounder
+            S.pendingBounce = true
+            log(S.name .. " pounded " .. pv.name)
+          end
+        else
         local hits = S.poundHits or {}
         if inflictDamage and type(b.strength) == "number" and not (b.levelGoal and hits[name]) then
           hurt(b, b.levelGoal and T.poundPigDamage or T.poundDamage)
         end
         pcall(applyImpulse, name, 0, b.mass * T.poundPush * 0.5, num(b.x), num(b.y))   -- shove down
         hit = hit + 1
+        end
       end
     end
   end
@@ -921,11 +995,42 @@ local function findBird(w, o)
   return best
 end
 
+-- a player you can pick up: next to you, on the ground or close, not busy
+local function findPlayer(w, o)
+  local box = stdBox()
+  local best, bestD
+  for i = 1, #P do
+    local pv = P[i]
+    local b = pv ~= S and pv.key and w[pv.key]
+    if b and not pv.carriedBy and not pv.carry and (pv.carryingPlayer or false) == false then
+      local dx, dy = num(b.x) - num(o.x), num(b.y) - num(o.y)
+      if math.abs(dx) < box.w * 1.6 and math.abs(dy) < box.h * 0.7 then
+        local d = dx * dx + dy * dy
+        if not bestD or d < bestD then best, bestD = pv, d end
+      end
+    end
+  end
+  return best
+end
+
+local function unmaskPlayer(pv, delay) pv.unmaskT = delay or 0.3 end
+
+function pickUpPlayer(w, o)
+  local pv = findPlayer(w, o)
+  if not pv then return false end
+  S.carry, S.carryP, pv.carriedBy = pv.key, pv, S.idx
+  pv.pound, pv.prop, pv.crouching, pv.unmaskT = nil, nil, false, nil
+  -- held overhead: no collisions with other players meanwhile
+  if setFilterMask then pcall(setFilterMask, pv.key, 0xFFFF - MARIO_CATEGORY) end
+  log(S.name .. " picked up " .. pv.name)
+  return true
+end
+
 function carry(w, o, run, nvx, nvy, dt)
   local runPressed = run and not S.prevRun
   S.prevRun = run
   S.throwTimer = (S.throwTimer or 0) - dt
-  if not S.carry and runPressed and not S.pound then
+  if not S.carry and runPressed and not S.pound and not S.carriedBy then
     S.carry = findBird(w, o)
     if S.carry then
       takeFromSlingshot(S.carry)
@@ -947,7 +1052,32 @@ function carry(w, o, run, nvx, nvy, dt)
   end
   if not S.carry then return end
   local b = w[S.carry]
-  if type(b) ~= "table" then S.carry = nil; return end
+  local pv = S.carryP
+  if type(b) ~= "table" or (pv and (pv.carriedBy ~= S.idx or pv.key ~= S.carry)) then
+    S.carry, S.carryP = nil, nil                        -- gone, or wriggled free
+    return
+  end
+  if pv then                                            -- carrying a player
+    if not run then                                     -- throw them
+      pv.carriedBy, pv.tumble, pv.flipThrown = nil, 0.35, true   -- somersaults until landing
+      pv.graceWith, pv.graceT = S.idx, T.throwGrace
+      unmaskPlayer(pv, 0.35)
+      local tvx, tvy = S.face * T.playerThrowX + nvx, -T.playerThrowUp
+      local m = num(b.mass); if m <= 0 then m = 1 end
+      pcall(setVelocity, S.carry, 0, 0)
+      pcall(applyImpulse, S.carry, m * tvx, m * tvy, num(b.x), num(b.y))
+      log(S.name .. " threw " .. pv.name)
+      S.carry, S.carryP, S.throwTimer = nil, nil, T.throwPose
+      sfx("player_throwplayer")                         -- the throw voice (no shell kick)
+      return
+    end
+    local box = stdBox()
+    local hx, hy = num(o.x) + nvx * dt, num(o.y) - box.h * 0.98 + nvy * dt   -- overhead
+    pcall(setPosition, S.carry, hx, hy)
+    pcall(setVelocity, S.carry, nvx, nvy)
+    pcall(setRotation, S.carry, 0)
+    return
+  end
   if not run then                                       -- throw
     local vx, vy = S.face * T.throwSpeed + nvx, -T.throwUp
     local m = num(b.mass); if m <= 0 then m = 1 end
@@ -959,6 +1089,7 @@ function carry(w, o, run, nvx, nvy, dt)
     b.shot, b.hasCollided = true, false
     maskBird(S.carry)
     queueAbility(w, S.carry)
+    thrownBirds[#thrownBirds + 1] = { name = S.carry, by = S.idx, t = 0, hit = {} }
     S.thrown, S.thrownT = S.carry, 0.2
     log("threw " .. S.carry)
     S.carry, S.throwTimer = nil, T.throwPose
@@ -984,7 +1115,14 @@ local function showFrame(o, dt, grounded, onWall, dir, vx, nvx, nvy)
   local state, rate = "IDLE", 1.5                     -- rate: frames per second
   local face = S.face
 
-  if S.prop == "rise" then
+  if S.flipThrown and ((grounded and (S.tumble or 0) <= 0) or S.pound or S.prop or S.stun > 0) then
+    S.flipThrown = nil                                   -- landed (or doing something else)
+    if S.forcePose == "JUMP3" then S.forcePose = nil end
+  end
+  if S.forcePose then
+    state = S.forcePose                                  -- carried / squashed / knocked down / thrown
+    if S.flipThrown and state == "JUMP3" then rate = 20 end   -- ~2.5 flips a second
+  elseif S.prop == "rise" then
     state, rate = "PROPRISE", 30                         -- fast spin going up
   elseif S.prop == "float" then
     state, rate = "PROPFLOAT", (S.propHover or 0) > 0 and 30 or 9
@@ -1043,7 +1181,7 @@ local function showFrame(o, dt, grounded, onWall, dir, vx, nvx, nvy)
     idx = math.min(math.floor((1 - S.twirlTimer / T.twirlTurn) * n), n - 1)
   end
   if (S.twirlTimer or 0) > 0 then S.twirlTimer = S.twirlTimer - dt end
-  if state == "JUMP3" then                               -- one flip, then hold the last frame
+  if state == "JUMP3" and not S.flipThrown then          -- one flip, then hold the last frame
     S.flipT = (S.flipT or 0) + dt
     idx = math.min(math.floor(S.flipT / T.flipTime * n), n - 1)
   end
@@ -1143,6 +1281,61 @@ local function step(dt)
   local propPressed = (propHeld and not S.prevProp) or anyHeld(keyPressed, KEYS.prop)
   S.prevProp = propHeld
   S.twirlCD = (S.twirlCD or 0) - dt
+
+  ------------------------------------------------ players vs players
+  S.squish = math.max(0, (S.squish or 0) - dt)
+  S.stun = math.max(0, (S.stun or 0) - dt)
+  S.tumble = math.max(0, (S.tumble or 0) - dt)
+  -- knocked down: stays down (no control) until the slide has stopped too
+  if S.knocked then
+    if S.stun <= 0 and (math.abs(vx) > 1 or math.abs(vy) > 1) then S.stun = dt end
+    if S.stun <= 0 then S.knocked = nil end
+  end
+  S.graceT = math.max(0, (S.graceT or 0) - dt)
+  if S.unmaskT then                                     -- collide with players again
+    S.unmaskT = S.unmaskT - dt
+    if S.unmaskT <= 0 then
+      S.unmaskT = nil
+      if setFilterMask then pcall(setFilterMask, S.key, 0xFFFF) end
+    end
+  end
+  if S.carriedBy then                                   -- held overhead by another player
+    local holder = P[S.carriedBy]
+    if not (holder and holder.key and holder.carry == S.key) then
+      S.carriedBy = nil; unmaskPlayer(S)
+    elseif jumpPressed then                             -- wriggle free: jump off
+      S.carriedBy, holder.carry, holder.carryP = nil, nil, nil
+      S.graceWith, S.graceT = holder.idx, T.throwGrace
+      unmaskPlayer(S, 0.3)
+      local m = num(o.mass); if m <= 0 then m = 1 end
+      applyImpulse(S.key, 0, m * (-T.jumpSpeed - vy), num(o.x), num(o.y))
+      setVelocity(S.key, vx, -T.jumpSpeed)
+      S.jumping, S.groundTimer = true, 0
+      sfx("player_jump")
+      log(S.name .. " wriggled free")
+      return
+    else
+      S.forcePose, S.angle = "FALL", 0
+      showFrame(o, dt, false, false, 0, vx, vx, vy)
+      S.lastVy = vy
+      takeCamera(o)
+      return
+    end
+  end
+  if S.stun > 0 or S.squish > 0 or S.tumble > 0 then   -- squashed / knocked down / thrown: no control
+    left, right, run, jumpHeld, spinHeld, poundHeld = false, false, false, false, false, false
+    jumpPressed, spinPressed, poundPressed, propHeld, propPressed = false, false, false, false, false
+    -- knocked down: lying on the ground; jumped on: briefly squashed; thrown: tumbling
+    S.forcePose = S.stun > 0 and "KNOCKED" or S.squish > 0 and "SQUISH" or "JUMP3"
+  elseif S.flipThrown then
+    S.forcePose = "JUMP3"                               -- thrown: keeps flipping until landing
+  else
+    S.forcePose = nil
+  end
+  -- pick up a player: hold run + spin (NSMBW: hold run + shake the remote)
+  if run and spinPressed and not S.carry and not S.pound and not S.prop and pickUpPlayer(w, o) then
+    spinPressed = false
+  end
   S.propSpinCD = (S.propSpinCD or 0) - dt
 
   -- ground: recent contact below, or vertical speed has stayed ~0
@@ -1177,7 +1370,7 @@ local function step(dt)
   -- low body while crouching or ground pounding (not the propeller drill);
   -- under something too low to stand up in, he stays crouched
   local nowLow
-  o, nowLow = setLow(w, o, S.crouching or S.pound ~= nil)
+  o, nowLow = setLow(w, o, S.crouching or S.pound ~= nil or S.stun > 0)
   if not o then return end
   if nowLow and not S.pound and grounded then S.crouching = true end
   if S.crouching then dir = 0 end
@@ -1364,6 +1557,10 @@ local function step(dt)
     if nvy > T.maxFall then nvy = T.maxFall end
   end
   S.lastTargetVx = nvx
+  if S.pushDown then                                    -- knocked down by a pound: down and aside
+    S.pushDown, S.knocked, nvx = nil, true, (S.knockDir or 1) * (S.knockSide or T.knockSide)
+    if nvy < T.stunPush then nvy = T.stunPush end
+  end
 
   if grounded and not S.pound and nvy > -1 then        -- not on a jump's first step
     nvx, nvy = followSlope(w, o, dir, nvx, nvy)
@@ -1429,10 +1626,46 @@ local function keepOnScreen(st)
   if vx * side > 0 then pcall(setVelocity, st.key, 0, vy) end
 end
 
+-- Thrown birds fly through players (collision filters), so check them here: a
+-- thrown bird reaching another player knocks them over, back in the direction
+-- it was flying. Each bird can hit each player once; not its thrower.
+thrownBirds = {}
+
+local function stepThrownBirds(dt)
+  local w = objects and objects.world
+  if type(w) ~= "table" then thrownBirds = {}; return end
+  local box = stdBox()
+  local keep = {}
+  for _, tb in pairs(thrownBirds) do
+    local b = w[tb.name]
+    tb.t = tb.t + dt
+    if type(b) == "table" and tb.t < 4 then
+      keep[#keep + 1] = tb
+      local bvx, bvy = getVelocity(tb.name)
+      if type(bvx) == "table" then bvx, bvy = bvx.x, bvx.y end
+      bvx, bvy = num(bvx), num(bvy)
+      if bvx * bvx + bvy * bvy > 25 then                -- still flying
+        for i = 1, #P do
+          local pv = P[i]
+          local o = pv.key and w[pv.key]
+          if o and i ~= tb.by and not tb.hit[i] and math.abs(num(b.x) - num(o.x)) < box.w / 2 + 1.1
+             and math.abs(num(b.y) - num(o.y)) < box.h / 2 + 1.1 then
+            tb.hit[i] = true
+            if knockDown(pv, bvx >= 0 and 1 or -1, T.birdKnockSide) then
+              log(tb.name .. " knocked over " .. pv.name)
+            end
+          end
+        end
+      end
+    end
+  end
+  thrownBirds = keep
+end
+
 local function stepAll(dt)
   if levelName ~= lastLevel then
     lastLevel = levelName
-    abilityQueue = {}
+    abilityQueue, thrownBirds = {}, {}
     readConfig()
     P = {}
     for i = 1, NP do P[i] = newState(i) end
@@ -1458,6 +1691,8 @@ local function stepAll(dt)
   pcall(snapshotStrength)                         -- before the next physics step
   local okD, errD = pcall(flushDeaths)
   if not okD then logOnce("derr" .. tostring(errD), "death error: " .. tostring(errD)) end
+  local okT, errT = pcall(stepThrownBirds, dt)
+  if not okT then logOnce("tberr" .. tostring(errT), "thrown bird error: " .. tostring(errT)) end
   local okA, errA = pcall(stepAbilities, dt)
   if not okA then logOnce("aberr" .. tostring(errA), "ability error: " .. tostring(errA)) end
   S, KEYS = P[1], KEYSETS[1]
