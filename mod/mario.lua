@@ -432,13 +432,28 @@ local function leaderBody(w)
   if type(o) == "table" and num(o.y) <= T.killY then return o end
 end
 
+local spawnSolid              -- surfaceY, defined further down
 local function spawnPoint(w)
-  -- Players 2-4 come back where player 1 is (just above them, a little to the side).
+  -- Players 2-4 come back next to player 1, in a row at their height: the
+  -- first free spot of right, left, 2 right, 2 left... (not inside a wall or
+  -- another player), so nobody lands on anyone's head.
   local box = type(MARIO_BOX) == "table" and MARIO_BOX or { w = 2.1, h = 4.3 }
   local lead = (S.idx or 1) > 1 and leaderBody(w)
   if lead then
-    local side = ((S.idx or 1) % 2 == 0) and -1 or 1
-    return num(lead.x) + side * (box.w * 0.6), num(lead.y) - box.h - 0.5
+    local lx, ly, gap = num(lead.x), num(lead.y), box.w + 0.6
+    local slots = { 1, -1, 2, -2, 3, -3 }
+    local first = ((S.idx or 2) - 2) % #slots           -- P2 tries right first, P3 left, P4 2 right
+    for k = 0, #slots - 1 do
+      local x = lx + slots[(first + k) % #slots + 1] * gap
+      local blocked = false
+      if spawnSolid then
+        for _, dx in pairs({ -box.w / 2 + 0.2, 0, box.w / 2 - 0.2 }) do
+          if spawnSolid(w, x + dx, ly - box.h / 2 + 0.2, ly + box.h / 2 - 0.4) then blocked = true; break end
+        end
+      end
+      if not blocked then return x, ly - 0.3 end
+    end
+    return lx, ly - box.h - 0.5                         -- no room beside them: just above
   end
   -- On top of the slingshot (physics units; the game puts birds at base.y - 2),
   -- so the player always starts somewhere sensible and can't be stuck off-level.
@@ -579,6 +594,83 @@ local function hitPlayer(pv, m, other)
   end
 end
 
+-- Ropes snap when a player goes through them spin jumping (not the mid-air
+-- twirl), ground pounding, rising on the propeller or drilling: rope segment
+-- blocks (ExtraRope..., sprite *ROPE*) are destroyed, rope joints (type 5:
+-- balloon strings and other tethers, no body of their own) are cut.
+local ropeCache = {}
+local function isRope(name)
+  local r = ropeCache[name]
+  if r == nil then
+    local ok, def = pcall(getObjectDefinition, name)
+    r = ok and type(def) == "table" and type(def.sprite) == "string" and def.sprite:find("ROPE", 1, true) ~= nil
+    ropeCache[name] = r or false
+  end
+  return r
+end
+
+local function segDist(px, py, ax, ay, bx, by)
+  local dx, dy = bx - ax, by - ay
+  local l2 = dx * dx + dy * dy
+  local t = l2 > 0 and math.max(0, math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) or 0
+  local qx, qy = ax + t * dx - px, ay + t * dy - py
+  return math.sqrt(qx * qx + qy * qy)
+end
+
+local function breakRopes(w, m)
+  if not ((S.spinTimer or 0) > 0 and S.spinJump or S.pound == "fall" or S.prop == "rise" or S.prop == "drill") then return end
+  local box = bodyBox()
+  local mx, my = num(m.x), num(m.y)
+  local rx, ry = box.w / 2 + 0.4, box.h / 2 + 0.4
+  for name, b in pairs(w) do
+    if type(b) == "table" and name ~= S.key and not pendingDeaths[name]
+       and math.abs(num(b.x) - mx) < rx + 1.5 and math.abs(num(b.y) - my) < ry + 1.5 and isRope(name) then
+      hurt(b, 1e6)
+      if num(b.strength) > 0 then b.strength = 0; pendingDeaths[name] = b end
+      log(S.name .. " snapped rope " .. name)
+    end
+  end
+  local joints = objects and objects.joints
+  if type(joints) ~= "table" or not destroyJointDeferred then return end
+  for jn, j in pairs(joints) do
+    if type(j) == "table" and j.type == 5 and not j.marioCut then
+      local a, b = w[j.end1], w[j.end2]
+      if type(a) == "table" and type(b) == "table" then
+        local ax, ay, bx, by = num(a.x) + num(j.x1), num(a.y) + num(j.y1), num(b.x) + num(j.x2), num(b.y) + num(j.y2)
+        local d = math.min(segDist(mx, my, ax, ay, bx, by),
+                           segDist(mx, my - box.h / 2, ax, ay, bx, by),
+                           segDist(mx, my + box.h / 2, ax, ay, bx, by))
+        if d < rx then
+          j.marioCut = true
+          pcall(destroyJointDeferred, j.name or jn)
+          log(S.name .. " cut rope " .. tostring(j.name or jn))
+        end
+      end
+    end
+  end
+end
+
+-- The engine reports a contact only when it starts, so someone who came to rest
+-- on a player's head (e.g. while the throw / break-free grace was running)
+-- would just stand there. Check every step: feet on a player's head -> bounce.
+local function standingOnPlayer(w, m, vy)
+  if S.carriedBy or S.carry and S.carryP or vy < -1 then return end
+  local box = bodyBox()
+  local feet = num(m.y) + box.h / 2
+  local std = stdBox()
+  for i = 1, #P do
+    local pv = P[i]
+    local b = pv ~= S and pv.key and not pv.carriedBy and w[pv.key]
+    if type(b) == "table" then
+      local top = num(b.y) - (pv.low and std.h / 4 or std.h / 2)
+      if math.abs(feet - top) < 0.6 and math.abs(num(b.x) - num(m.x)) < box.w * 0.9 then
+        hitPlayer(pv, m, b)
+        return
+      end
+    end
+  end
+end
+
 local function onMarioCollision(other)
   local w = objects and objects.world
   local m = w and w[S.key]
@@ -587,6 +679,23 @@ local function onMarioCollision(other)
   if okd and type(odef) == "table" and isBirdDef(odef) then return end   -- birds don't count
   local pv = playerOf(other.name)
   if pv and pv ~= S then hitPlayer(pv, m, other); return end   -- players aren't walls/ground
+  -- balloons that hold things up pop on any touch (side, head or standing on
+  -- them): materials that float (negative forceY, like "balloon") and aren't
+  -- bouncy - beach balls, trampolines, bouncy bubbles (rubber, restitution
+  -- 0.95) stay. Plus the static balloons hanging in the air ("clouds" material).
+  local def = okd and type(odef) == "table" and odef or {}
+  local mat = def.materialName or other.materialName
+  local mt = type(materials) == "table" and mat and materials[mat]
+  local bounce = num(def.restitution ~= nil and def.restitution or (type(mt) == "table" and mt.restitution))
+  local lifts = type(mt) == "table" and num(mt.forceY) < 0
+  local staticBalloon = mat == "clouds" and tostring(other.definition or def.name or other.name or ""):find("Balloon", 1, true)
+  if ((lifts and bounce < 0.5) or staticBalloon) and not other.levelGoal
+     and inflictDamage and not pendingDeaths[other.name] then
+    hurt(other, 1e6)
+    if num(other.strength) > 0 then other.strength = 0; pendingDeaths[other.name] = other end
+    log("popped " .. tostring(other.name))
+    return
+  end
   local dx, dy = num(other.x) - num(m.x), num(other.y) - num(m.y)
   local below = dy > 0.3                                -- y grows downward
   if below then S.groundTimer = T.coyoteTime end
@@ -804,6 +913,7 @@ local function surfaceY(w, x, y0, y1)
     y = y + step
   end
 end
+spawnSolid = surfaceY
 
 function followSlope(w, o, dir, nvx, nvy)
   local box = bodyBox()                  -- current body (half height while low)
@@ -1016,6 +1126,7 @@ end
 local function unmaskPlayer(pv, delay) pv.unmaskT = delay or 0.3 end
 
 function pickUpPlayer(w, o)
+  if S.carriedBy or S.carry then return false end        -- held players can't grab anyone
   local pv = findPlayer(w, o)
   if not pv then return false end
   S.carry, S.carryP, pv.carriedBy = pv.key, pv, S.idx
@@ -1066,6 +1177,8 @@ function carry(w, o, run, nvx, nvy, dt)
       local m = num(b.mass); if m <= 0 then m = 1 end
       pcall(setVelocity, S.carry, 0, 0)
       pcall(applyImpulse, S.carry, m * tvx, m * tvy, num(b.x), num(b.y))
+      pcall(setVelocity, S.carry, tvx, tvy)             -- and make sure it's exactly that
+      pv.groundTimer, pv.still = 0, 0
       log(S.name .. " threw " .. pv.name)
       S.carry, S.carryP, S.throwTimer = nil, nil, T.throwPose
       sfx("player_throwplayer")                         -- the throw voice (no shell kick)
@@ -1122,6 +1235,9 @@ local function showFrame(o, dt, grounded, onWall, dir, vx, nvx, nvy)
   if S.forcePose then
     state = S.forcePose                                  -- carried / squashed / knocked down / thrown
     if S.flipThrown and state == "JUMP3" then rate = 20 end   -- ~2.5 flips a second
+    if S.carriedBy and S.forceRate then rate = S.forceRate end
+  elseif S.propLift then
+    state = "CARRY"                                      -- hanging on under the carried player's propeller
   elseif S.prop == "rise" then
     state, rate = "PROPRISE", 30                         -- fast spin going up
   elseif S.prop == "float" then
@@ -1303,19 +1419,29 @@ local function step(dt)
     local holder = P[S.carriedBy]
     if not (holder and holder.key and holder.carry == S.key) then
       S.carriedBy = nil; unmaskPlayer(S)
-    elseif jumpPressed then                             -- wriggle free: jump off
+    elseif spinPressed or propPressed then              -- break free: spin, or their own propeller
       S.carriedBy, holder.carry, holder.carryP = nil, nil, nil
       S.graceWith, S.graceT = holder.idx, T.throwGrace
       unmaskPlayer(S, 0.3)
-      local m = num(o.mass); if m <= 0 then m = 1 end
-      applyImpulse(S.key, 0, m * (-T.jumpSpeed - vy), num(o.x), num(o.y))
-      setVelocity(S.key, vx, -T.jumpSpeed)
-      S.jumping, S.groundTimer = true, 0
-      sfx("player_jump")
-      log(S.name .. " wriggled free")
-      return
+      log(S.name .. " broke free")
+      if propPressed then
+        -- fly off on their own propeller (the normal propeller code below starts it)
+        S.propUsed, S.forcePose, spinPressed = false, nil, false
+      else
+        local m = num(o.mass); if m <= 0 then m = 1 end
+        applyImpulse(S.key, 0, m * (-T.jumpSpeed - vy), num(o.x), num(o.y))
+        setVelocity(S.key, vx, -T.jumpSpeed)
+        S.jumping, S.groundTimer = true, 0
+        sfx("player_twirl")
+        return
+      end
     else
-      S.forcePose, S.angle = "FALL", 0
+      -- the holder flies on this player's propeller: show it spinning
+      -- not on the ground while held (else a throw starts with ground friction)
+      S.groundTimer, S.still, S.wasGrounded = 0, 0, false
+      local hp = holder.propLift and holder.prop
+      S.forcePose, S.angle = hp == "rise" and "PROPRISE" or hp == "float" and "PROPFLOAT" or "FALL", 0
+      S.forceRate = hp == "rise" and 30 or hp == "float" and ((holder.propHover or 0) > 0 and 30 or 9) or nil
       showFrame(o, dt, false, false, 0, vx, vx, vy)
       S.lastVy = vy
       takeCamera(o)
@@ -1332,6 +1458,8 @@ local function step(dt)
   else
     S.forcePose = nil
   end
+  standingOnPlayer(w, o, vy)
+  breakRopes(w, o)
   -- pick up a player: hold run + spin (NSMBW: hold run + shake the remote)
   if run and spinPressed and not S.carry and not S.pound and not S.prop and pickUpPlayer(w, o) then
     spinPressed = false
@@ -1344,7 +1472,8 @@ local function step(dt)
   local grounded = S.groundTimer > 0
   -- On slopes he moves up/down while walking, so "vertical speed ~0" fails and
   -- he'd show air frames: also count solid ground right under his feet.
-  if not grounded and not S.jumping and not S.prop and not S.pound and vy > -3 then
+  if not grounded and not S.jumping and not S.prop and not S.pound and vy > -3
+     and not (S.flipThrown and S.tumble > 0) then        -- just thrown: the thrower's head isn't ground
     local box = bodyBox()                  -- current body (half height while low)
     local feet = num(o.y) + box.h / 2
     if surfaceY(w, num(o.x), feet - 0.3, feet + 0.6) then
@@ -1377,9 +1506,15 @@ local function step(dt)
   local onWall = false
 
   ------------------------------------------------ propeller suit
+  -- carried player gone (thrown / wriggled free): their propeller goes with them
+  if S.propLift and not S.carryP then S.prop, S.propLift, S.propHover = nil, nil, 0 end
   if grounded and not S.prop then S.propUsed = false end
-  if propPressed and not S.propUsed and not S.pound and not S.carry then
+  -- holding a player: the propeller button spins THEIR propeller and lifts both
+  -- (NSMBW); holding a bird it does nothing
+  local canProp = not S.carry or S.carryP ~= nil
+  if propPressed and not S.propUsed and not S.pound and canProp then
     S.prop, S.propTimer, S.propUsed = "rise", T.propRiseTime, true
+    S.propLift = S.carryP ~= nil or nil
     S.spinTimer, S.stallTimer, S.twirlTimer, S.jumping, S.groundTimer, S.still = 0, 0, 0, false, 0, 0
     S.chain, S.jumpKind = 0, 0
     sfx("player_prop")
@@ -1387,7 +1522,7 @@ local function step(dt)
   elseif S.prop == "float" and propPressed and S.propSpinCD <= 0 then
     S.propHover, S.propSpinCD = T.propSpinHover, T.propSpinCD     -- spin again: brief hover
     sfx("player_propspin")
-  elseif S.prop == "float" and poundPressed then
+  elseif S.prop == "float" and poundPressed and not S.propLift then
     S.prop, S.poundHits = "drill", nil                  -- down while drifting: drill
     sfx("player_drill")
   end
@@ -1397,7 +1532,7 @@ local function step(dt)
       sfx("player_drilland")
       S.poundLand = 0.2
     end
-    S.prop = nil
+    S.prop, S.propLift = nil, nil
   end
 
   ------------------------------------------------ ground pound
@@ -1459,6 +1594,8 @@ local function step(dt)
       local accel = math.abs(vx) < T.walkSpeed and T.slowAccel or T.groundAccel   -- NSMBW: quicker from a standstill
       local rate = (skidding and T.skidDecel) or (grounded and accel) or T.airAccel
       nvx = approach(vx, dir * maxSpeed, rate * dt)
+    elseif S.flipThrown and not grounded then
+      nvx = vx                                          -- thrown: keeps the throw's speed in the air
     else
       nvx = approach(vx, 0, (grounded and T.groundDecel or T.airAccel * 0.25) * dt)
     end
