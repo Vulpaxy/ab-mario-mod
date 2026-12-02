@@ -55,11 +55,11 @@ const WORD kGameVk[MAXP][ACTION_COUNT] = {
 // and are listed only when their sprites are installed)
 const wchar_t* kCharIds[] = { L"MARIO", L"LUIGI", L"YMARIO", L"PLUIGI",
                               L"RTOAD", L"OTOAD", L"YTOAD", L"GTOAD", L"BTOAD", L"PTOAD",
-                              L"WARIO", L"WALUIGI", L"RWARIO", L"GWALUIGI", L"PEACH", L"DAISY", L"ROSALINA" };
+                              L"WARIO", L"WALUIGI", L"RWARIO", L"GWALUIGI", L"PEACH", L"DAISY", L"ROSALINA", L"TOADETTE" };
 const wchar_t* kCharNames[] = { L"Mario", L"Luigi", L"Yellow Mario", L"Purple Luigi",
                                 L"Red Toad", L"Orange Toad", L"Yellow Toad", L"Green Toad", L"Blue Toad", L"Purple Toad",
-                                L"Wario", L"Waluigi", L"Red Wario", L"Green Waluigi", L"Peach", L"Daisy", L"Rosalina" };
-const int CHAR_COUNT = 17;
+                                L"Wario", L"Waluigi", L"Red Wario", L"Green Waluigi", L"Peach", L"Daisy", L"Rosalina", L"Toadette" };
+const int CHAR_COUNT = 18;
 const int OPTIONAL_FROM = 10;
 const wchar_t* kDefaultChars[] = { L"MARIO", L"LUIGI", L"YTOAD", L"BTOAD" };   // players 1-4 on a fresh install
 
@@ -762,7 +762,7 @@ void PlayOnline(HWND h) {
 //   mario_mod.lua         -> data\scripts_common\mario_mod.lua (the mod itself,
 //                            loaded by the game's patched gamelogic)
 // then shows the release notes and restarts the launcher.
-const wchar_t* kVersion = L"1.13.5";
+const wchar_t* kVersion = L"1.14.0";
 const wchar_t* kReleaseApi = L"https://api.github.com/repos/Vulpaxy/ab-mario-mod/releases/latest";
 
 bool HttpGet(const std::wstring& url, std::string& out, std::wstring& err) {
@@ -965,10 +965,34 @@ const char* kPeachReadme =
     "The mod belongs to StupidMarioBros1Fan. Please download it from the author's\r\n"
     "own link and don't re-upload it or what's made from it.\r\n";
 
+const char* kToadetteReadme =
+    "Toadette - optional bonus character for AB Mario\r\n"
+    "================================================\r\n"
+    "\r\n"
+    "This folder is empty on purpose. Toadette comes from a separate fan mod for\r\n"
+    "New Super Mario Bros. Wii, which isn't included with AB Mario:\r\n"
+    "\r\n"
+    "  \"Toadette replaces Yellow Toad\" by Gary mame, an edit of Acht05's\r\n"
+    "  \"Toad & Toadette for New & Newer SMBW\" (emblems by MikeSelcouth)\r\n"
+    "  https://gamebanana.com/mods/715623\r\n"
+    "\r\n"
+    "1. Download toadette_replaces_yellow_toad_....rar from that page.\r\n"
+    "2. Extract it (7-Zip, WinRAR or Windows' own \"Extract all\") and put\r\n"
+    "   everything from it in THIS folder (its Kinopio.arc, under Object, must\r\n"
+    "   end up in here; the rest can come along).\r\n"
+    "3. Run the \"Bonus characters\" step from the AB Mario Mod README. It reads\r\n"
+    "   the mod from this folder and makes Toadette (with Yellow Toad's voice,\r\n"
+    "   as in the mod).\r\n"
+    "4. Restart AB Mario.exe - Toadette appears at the end of the character list.\r\n"
+    "\r\n"
+    "The mod belongs to its authors (license: CC BY-NC-ND 4.0). Please download it\r\n"
+    "from its GameBanana page and don't re-upload it or what's made from it.\r\n";
+
 const BonusFolder kBonusFolders[] = {
     { L"Wario and Waluigi", kWarioReadme },
     { L"Rosalina and Daisy", kRosalinaReadme },
     { L"Peach", kPeachReadme },
+    { L"Toadette", kToadetteReadme },
 };
 
 std::wstring BonusRoot() { return g_dir + L"\\Bonus Characters"; }

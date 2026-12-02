@@ -159,18 +159,20 @@ their authors ask that they're downloaded from their own pages - so you get them
 there, put them in their folder in `Bonus Characters`, and render them on your
 machine. Nothing made from them is shared. Peach, Daisy and Rosalina speak with
 the voice clips their mods ship; Wario and Waluigi's mod has none, so they use
-the plain sound effects without voice clips.
+the plain sound effects without voice clips. Toadette keeps Yellow Toad's voice,
+as in her mod.
 
 | Folder (in `Bonus Characters`) | Characters | Mod, by |
 |---|---|---|
 | `Wario and Waluigi` | Wario, Waluigi, Red Wario, Green Waluigi (the last two recoloured to look like Mario and Luigi) | [Wario & Waluigi over Yellow/Blue Toad](https://gamebanana.com/mods/250282) by **KTH**, with help from LJSTAR and Insidious_NX. Its Wario and Waluigi models are ported from Nintendo / Square Enix games. License: CC BY-NC-ND 4.0. |
 | `Peach` | Peach | **Peach & Daisy** by **StupidMarioBros1Fan**, who reworked the model and animated the dress for every animation. Download the *NSMBW Version* from the link in the [release video](https://www.youtube.com/watch?v=w7DS45UM2og). Only its Peach is used. |
 | `Rosalina and Daisy` | Daisy, Rosalina | [Rosalina & Daisy for New & Newer SMBW](https://gamebanana.com/mods/671397) by **Acht05** (emblems by MikeSelcouth; based on StupidMarioBros1Fan's Peach & Daisy, Penguin Suit concept by Kei, character-change code by mkwcat). Get the *New SMBWii* download. License: CC BY-NC-ND 4.0. |
+| `Toadette` | Toadette | [Toadette replaces Yellow Toad](https://gamebanana.com/mods/715623) by **Gary mame**, an edit of Acht05's [Toad & Toadette for New & Newer SMBW](https://gamebanana.com/mods/669383) (emblems by MikeSelcouth). It's a `.rar`: extract it with 7-Zip, WinRAR or Windows' own *Extract all*. License: CC BY-NC-ND 4.0. |
 
 Peach, Daisy and Rosalina move with their mods' own animations (the dresses are
 animated), scaled to stay a little taller than Luigi.
 
-1. Start `AB Mario.exe` once: it makes the three folders in `Bonus Characters`
+1. Start `AB Mario.exe` once: it makes the four folders in `Bonus Characters`
    (next to itself), each with a `README.txt` saying where to get its mod.
 2. Download a mod from its page, unzip it, and put everything from it in its
    folder. The tools find the files they need (`Kinopio.arc`, and `P_rcha.arc`
@@ -180,12 +182,12 @@ animated), scaled to stay a little taller than Luigi.
    tool takes from their mods' folders by itself) - list only the characters
    whose mods you have:
    ```sh
-   python -I tools/render/make_sheet.py nsmbw nsmbw/P_rcha/g3d/model.brres "$GAME/data/images/base" mod/mario_frames.lua WARIO WALUIGI PEACH DAISY ROSALINA
+   python -I tools/render/make_sheet.py nsmbw nsmbw/P_rcha/g3d/model.brres "$GAME/data/images/base" mod/mario_frames.lua WARIO WALUIGI PEACH DAISY ROSALINA TOADETTE
    python -I tools/render/make_recolors.py "$GAME/data/images/base"
    python -I tools/sound/make_sounds.py nsmbw_disc/DATA/files/Sound/wii_mj2d_sound.brsar "$GAME/data/audio/sfx"
    ```
 4. Restart the launcher: the new characters appear at the end of the list
-   (Wario, Waluigi, Red Wario, Green Waluigi, Peach, Daisy, Rosalina). Characters
+   (Wario, Waluigi, Red Wario, Green Waluigi, Peach, Daisy, Rosalina, Toadette). Characters
    whose files aren't there simply aren't listed.
 
 ## Updating

@@ -213,6 +213,7 @@ BONUS = {
     "Peach": {"ids": ("PEACH",),
               "arcs": {"Kinopio.arc": "KinopioPD", "P_rcha.arc": "P_rchaPD", "K_rcha.arc": "K_rchaPD"},
               "anims": "P_rchaPD", "toad_anims": "K_rchaPD"},
+    "Toadette": {"ids": ("TOADETTE",), "arcs": {"Kinopio.arc": "KinopioTT"}, "anims": None},
 }
 # toad_anims: the Toad slot's own versions of some moves (K_rcha: KB_wait,
 # KB_roll_jump, KB_stoop... / PLKB_* for the propeller suit). NSMBW uses them

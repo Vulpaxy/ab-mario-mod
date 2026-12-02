@@ -108,13 +108,14 @@ local BASE_DEF = "WoodBlock5"
 -- names: <ID>_<STATE>_<R|L>_<n>. Players use their own character's prefix (S.char).
 local FRAMES = type(MARIO_FRAMES) == "table" and MARIO_FRAMES or {}   -- from mario_frames.lua
 local CHAR_IDS = { "MARIO", "LUIGI", "YMARIO", "PLUIGI", "RTOAD", "OTOAD", "YTOAD", "GTOAD", "BTOAD", "PTOAD",
-                   "WARIO", "WALUIGI", "RWARIO", "GWALUIGI", "PEACH", "DAISY", "ROSALINA" }   -- from WARIO on: optional mods (README)
+                   "WARIO", "WALUIGI", "RWARIO", "GWALUIGI", "PEACH", "DAISY", "ROSALINA", "TOADETTE" }   -- from WARIO on: optional mods (README)
 -- recoloured characters (tools/render/make_recolors.py) use their original's
 -- voice; Wario and Waluigi's mod has none: plain sound effects (plain_*.wav)
 local VOICE = { YMARIO = "mario", PLUIGI = "luigi",
                 RTOAD = "btoad", OTOAD = "btoad", GTOAD = "btoad", PTOAD = "btoad",
                 WARIO = "plain", WALUIGI = "plain", RWARIO = "plain", GWALUIGI = "plain",
                 -- Peach, Daisy, Rosalina: their mods' own voices (peach_*.wav ...)
+                TOADETTE = "ytoad",   -- her mod keeps Yellow Toad's voice
               }
 
 -- One fixed set of internal game keys per player. AB Mario.exe (tools/mario_pad)

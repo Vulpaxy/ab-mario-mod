@@ -72,6 +72,11 @@ CHARACTERS = {
     "ROSALINA": ("KinopioRD", "KB_model", "KH_model", {"player_body.0": "player_body.3",
                                                       "player_head.0": "player_head.3",
                                                       "player_eye.0": "player_eye.3"}),
+    # optional: Gary mame's "Toadette replaces Yellow Toad" (GameBanana 715623,
+    # from Acht05's Toad & Toadette), unpacked as <extract>/KinopioTT
+    "TOADETTE": ("KinopioTT", "KB_model", "KH_model", {"player_body.0": "player_body.3",
+                                                      "player_head.0": "player_head.3",
+                                                      "player_eye.0": "player_eye.3"}),
 }
 
 
@@ -89,6 +94,9 @@ PROPELLER = {
                                                           "player_eye.0": "player_eye.3"}),
     "DAISY":    ("KinopioRD", "PLKB_model", "PLKH_model", {}),
     "ROSALINA": ("KinopioRD", "PLKB_model", "PLKH_model", {"player_plbody.0": "player_plbody.1",
+                                                          "player_eye.0": "player_eye.3"}),
+    "TOADETTE": ("KinopioTT", "PLKB_model", "PLKH_model", {"player_plbody.0": "player_plbody.1",
+                                                          "player_plhead.0": "player_plhead.1",
                                                           "player_eye.0": "player_eye.3"}),
 }
 

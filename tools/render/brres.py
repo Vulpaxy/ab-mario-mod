@@ -34,7 +34,12 @@ def index_group(r, base):
     for i in range(1, count + 1):                 # entry 0 is the root
         e = base + 8 + i * 16
         name_off, data_off = r.s32(e + 8), r.s32(e + 12)
-        out[r.name(base + name_off)] = base + data_off
+        name = r.name(base + name_off)
+        # edited models can repeat a name (Gary mame's Toadette: two UV arrays
+        # called "#0") - keep both, the second under a new key
+        while name in out:
+            name += "+"
+        out[name] = base + data_off
     return out
 
 
